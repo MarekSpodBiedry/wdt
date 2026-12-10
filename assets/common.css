@@ -1,0 +1,30 @@
+/* Shared styles for all Weekday Trainer pages. */
+
+body {
+  font-family: "Manrope", sans-serif;
+}
+
+.custom-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.custom-scroll::-webkit-scrollbar-track {
+  background: #111111;
+}
+.custom-scroll::-webkit-scrollbar-thumb {
+  background: #1c1c1c;
+  border-radius: 3px;
+}
+.custom-scroll::-webkit-scrollbar-thumb:hover {
+  background: #2c2c2c;
+}
+
+/* Tailwind's preflight hides number spinners; bring them back. */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: auto !important;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: number-input !important;
+  appearance: auto !important;
+}
