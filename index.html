@@ -11,206 +11,16 @@
     />
 
     <script src="assets/common.js"></script>
+    <script src="assets/drill.js"></script>
     <link rel="stylesheet" href="assets/tailwind.css" />
     <link rel="stylesheet" href="assets/common.css" />
   </head>
 
-  <body
-    class="bg-coal-950 text-gray-200 flex items-center justify-center min-h-screen px-4 py-8"
-  >
-    <div class="w-full max-w-4xl text-center space-y-8">
-      <div class="space-y-2">
-        <div
-          id="date"
-          class="text-4xl sm:text-5xl font-semibold tracking-tight min-h-[3.5rem]"
-        ></div>
-        <div id="timer" class="text-sm font-mono text-gray-500 h-5"></div>
-      </div>
+  <body class="bg-coal-950 text-gray-200 min-h-screen flex flex-col">
+    <nav id="nav"></nav>
+    <main id="app"></main>
 
-      <div
-        id="buttons"
-        class="grid grid-cols-2 sm:grid-cols-7 gap-3 justify-center max-w-3xl mx-auto"
-      ></div>
-
-      <div id="toolbar"></div>
-
-      <div
-        id="range-panel"
-        class="hidden max-w-xl mx-auto bg-coal-900 border border-coal-700 rounded-2xl p-6 text-left shadow-2xl space-y-4"
-      >
-
-        <div
-          class="flex justify-between items-center border-b border-coal-800 pb-3"
-        >
-          <h2 class="text-lg font-bold text-gray-100">
-            Year Range
-          </h2>
-          <button
-            onclick="Panels.hide('range-panel')"
-            class="text-gray-500 hover:text-gray-300 text-sm"
-          >
-            ✕ Close
-          </button>
-        </div>
-
-        <div class="grid grid-cols-2 gap-4 text-sm">
-          <div class="space-y-1">
-            <label class="text-xs text-gray-500 uppercase block"
-              >Start Year</label
-            >
-            <input
-              placeholder="2000"
-              type="number"
-              min="1"
-              max="9999"
-              id="range-start"
-              onkeydown="
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  applyRangeSettings();
-                }
-              "
-              class="w-full bg-coal-950 border border-coal-800 rounded-xl px-3 py-2 text-gray-200 focus:outline-none focus:border-emerald-500"
-            />
-          </div>
-          <div class="space-y-1">
-            <label class="text-xs text-gray-500 uppercase block"
-              >End Year</label
-            >
-            <input
-              placeholder="2026"
-              type="number"
-              min="1"
-              max="9999"
-              id="range-end"
-              onkeydown="
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  applyRangeSettings();
-                }
-              "
-              class="w-full bg-coal-950 border border-coal-800 rounded-xl px-3 py-2 text-gray-200 focus:outline-none focus:border-emerald-500"
-            />
-          </div>
-        </div>
-
-        <p id="range-error" class="hidden text-xs text-red-400"></p>
-
-        <button
-          onclick="applyRangeSettings()"
-          class="w-full py-2.5 bg-emerald-500 hover:bg-emerald-600 font-bold text-black rounded-xl text-sm transition"
-        >
-          Apply & Reload
-        </button>
-      </div>
-
-      <div
-        id="explanation-panel"
-        class="hidden max-w-xl mx-auto bg-coal-900 border border-coal-700 rounded-2xl p-6 text-left space-y-4 shadow-xl text-sm sm:text-base"
-      >
-        <h3
-          class="text-emerald-400 font-semibold tracking-wide uppercase text-xs"
-        >
-          Doomsday Calculation
-        </h3>
-        <div
-          id="explanation-content"
-          class="space-y-3 text-gray-400 leading-relaxed"
-        ></div>
-      </div>
-
-      <div
-        id="stats-panel"
-        class="hidden max-w-2xl mx-auto bg-coal-900 border border-coal-700 rounded-2xl p-6 text-left shadow-2xl space-y-6"
-      >
-        <div
-          class="flex justify-between items-center border-b border-coal-800 pb-3"
-        >
-          <h2 class="text-xl font-bold text-gray-100">
-            Performance Metrics & Data
-          </h2>
-          <button
-            onclick="Panels.hide('stats-panel')"
-            class="text-gray-500 hover:text-gray-300 text-sm"
-          >
-            ✕ Close
-          </button>
-        </div>
-
-        <div class="grid grid-cols-3 gap-4 text-center">
-          <div class="bg-coal-950 p-3 rounded-xl border border-coal-800">
-            <div class="text-xs text-gray-500 uppercase">Total Rounds</div>
-            <div id="stat-total" class="text-xl font-bold text-gray-200 mt-1">
-              0
-            </div>
-          </div>
-          <div class="bg-coal-950 p-3 rounded-xl border border-coal-800">
-            <div class="text-xs text-gray-500 uppercase">
-              Avg Time (Correct)
-            </div>
-            <div id="stat-avg" class="text-xl font-bold text-gray-200 mt-1">
-              0.00s
-            </div>
-          </div>
-          <div class="bg-coal-950 p-3 rounded-xl border border-coal-800">
-            <div class="text-xs text-gray-500 uppercase">Accuracy</div>
-            <div
-              id="stat-accuracy"
-              class="text-xl font-bold text-gray-200 mt-1"
-            >
-              0%
-            </div>
-          </div>
-        </div>
-
-        <div>
-          <h3 class="text-sm font-semibold text-gray-400 mb-2">
-            Time Distribution (Seconds)
-          </h3>
-          <div
-            id="chart-wrapper"
-            class="bg-coal-950 p-4 rounded-xl border border-coal-800 h-40 flex items-end"
-          >
-            <div id="chart-empty-msg" class="text-xs text-gray-600 m-auto">
-              No correct answers yet.
-            </div>
-            <svg id="distribution-chart" class="w-full h-full hidden"></svg>
-          </div>
-        </div>
-
-        <div
-          class="flex flex-wrap gap-2 pt-2 border-t border-coal-800 justify-between items-center"
-        >
-          <div class="flex gap-2">
-            <button
-              onclick="exportData()"
-              class="px-3 py-1.5 bg-coal-800 hover:bg-coal-700 text-xs rounded-lg font-medium transition"
-            >
-              Export JSON
-            </button>
-            <button
-              onclick="document.getElementById('import-input').click()"
-              class="px-3 py-1.5 bg-coal-800 hover:bg-coal-700 text-xs rounded-lg font-medium transition"
-            >
-              Import JSON
-            </button>
-            <input
-              type="file"
-              id="import-input"
-              class="hidden"
-              accept=".json"
-              onchange="importData(event)"
-            />
-          </div>
-          <button
-            onclick="resetData()"
-            class="px-3 py-1.5 bg-red-950/40 text-red-400 hover:bg-red-900/40 border border-red-900/50 text-xs rounded-lg font-medium transition"
-          >
-            Delete History
-          </button>
-        </div>
-      </div>
-
+    <div id="page-panels">
       <div
         id="format-panel"
         class="hidden max-w-xl mx-auto bg-coal-900 border border-coal-700 rounded-2xl p-6 text-left shadow-2xl space-y-4"
@@ -590,6 +400,6 @@
       </div>
     </div>
 
-    <script src="assets/trainer.js"></script>
+    <script src="assets/pages/trainer.js"></script>
   </body>
 </html>

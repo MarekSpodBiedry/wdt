@@ -30,9 +30,21 @@ const DAYS_SUN_FIRST = [
 ];
 
 const STORAGE_KEYS = {
-  history: "doomsday_trainer_history",
+  history: "doomsday_trainer_history", // main trainer
   format: "doomsday_trainer_format",
+  range: "doomsday_trainer_range",
 };
+
+// Pages shown in the nav bar.
+const PAGES = [
+  { href: "index.html", label: "Trainer" },
+  { href: "century.html", label: "Century" },
+  { href: "year.html", label: "Year" },
+  { href: "month.html", label: "Month" },
+  { href: "days.html", label: "Days" },
+];
+
+const DOOMSDAY_ANCHOR_DAYS = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 28, 29];
 
 // ---------------------------------------------------------------------------
 // Dates
@@ -71,27 +83,66 @@ function clampYear(y) {
   return Math.min(MAX_YEAR, Math.max(MIN_YEAR, y));
 }
 
-// Reads ?start=&end= from the URL; falls back to defaults if invalid.
-function readYearRange(defaultStart = 2000, defaultEnd = 2026) {
-  const params = new URLSearchParams(window.location.search);
-  const s = parseInt(params.get("start"), 10);
-  const e = parseInt(params.get("end"), 10);
-  if (
+function ordinal(n) {
+  const v = n % 100;
+  if (v >= 11 && v <= 13) return `${n}th`;
+  return n + ({ 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th");
+}
+
+function randomInt(min, max) {
+  return min + Math.floor(Math.random() * (max - min + 1));
+}
+
+function monthName(monthIndex) {
+  return makeDate(2000, monthIndex, 1).toLocaleDateString("en-GB", {
+    month: "long",
+    timeZone: "UTC",
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Year range, shared by all pages. Old ?start=&end= links still work: they
+// are saved, then removed from the address bar.
+// ---------------------------------------------------------------------------
+
+const DEFAULT_RANGE = { start: 2000, end: 2026 };
+
+function isValidRange(s, e) {
+  return (
     Number.isInteger(s) &&
     Number.isInteger(e) &&
     s >= MIN_YEAR &&
     e <= MAX_YEAR &&
     s <= e
-  ) {
-    return { start: s, end: e };
-  }
-  return { start: defaultStart, end: defaultEnd };
+  );
 }
 
-function ordinal(n) {
-  const v = n % 100;
-  if (v >= 11 && v <= 13) return `${n}th`;
-  return n + ({ 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th");
+function rangeError(s, e) {
+  if (!Number.isInteger(s) || !Number.isInteger(e))
+    return "Enter both a start year and an end year.";
+  if (s < MIN_YEAR || e > MAX_YEAR)
+    return `Years must be between ${MIN_YEAR} and ${MAX_YEAR}.`;
+  if (s > e) return "The start year can't be after the end year.";
+  return "";
+}
+
+function saveYearRange(range) {
+  localStorage.setItem(STORAGE_KEYS.range, JSON.stringify(range));
+}
+
+function loadYearRange() {
+  const params = new URLSearchParams(window.location.search);
+  if (params.has("start") || params.has("end")) {
+    const s = parseInt(params.get("start"), 10);
+    const e = parseInt(params.get("end"), 10);
+    if (isValidRange(s, e)) saveYearRange({ start: s, end: e });
+    history.replaceState(null, "", window.location.pathname);
+  }
+  try {
+    const r = JSON.parse(localStorage.getItem(STORAGE_KEYS.range));
+    if (r && isValidRange(r.start, r.end)) return r;
+  } catch (_) {}
+  return { ...DEFAULT_RANGE };
 }
 
 // ---------------------------------------------------------------------------
@@ -155,6 +206,82 @@ function doomsdaySteps(date) {
   };
 }
 
+// Explanation fragments, combined differently by each page.
+// `n` is the step number shown in front.
+
+function explainCentury(s, n = 1) {
+  const k = mod(s.century / 100, 4);
+  return `<p><strong>${n}. Century anchor:</strong> ${s.century / 100} mod 4 = ${k},
+    and the cycle 2, 0, 5, 3 gives the ${s.century}s anchor
+    <strong>${s.anchor} (${DAYS_SUN_FIRST[s.anchor]})</strong>.</p>`;
+}
+
+function explainYear(s, n = 2) {
+  return `<p><strong>${n}. Year (YY = ${s.YY}):</strong><br>
+    &bull; ${s.YY} &divide; 12 = <strong>${s.a}</strong>, remainder <strong>${s.b}</strong>.<br>
+    &bull; ${s.b} &divide; 4 = <strong>${s.c}</strong> (rounded down).<br>
+    &bull; Year Doomsday: (${s.anchor} + ${s.a} + ${s.b} + ${s.c}) mod 7 =
+      <strong>${s.yearDoomsday} (${DAYS_SUN_FIRST[s.yearDoomsday]})</strong>.</p>`;
+}
+
+function monthAnchorRule(year, month) {
+  const leap = isLeapYear(year);
+  const leapNote = leap
+    ? `${year} is a leap year`
+    : `${year} is not a leap year`;
+  switch (month) {
+    case 1:
+      return `January: the 3rd, or the 4th in leap years. ${leapNote}.`;
+    case 2:
+      return `February: the last day, so the 28th, or the 29th in leap years. ${leapNote}.`;
+    case 3:
+      return "March: Pi Day, the 14th.";
+    case 5:
+    case 9:
+      return "May and September: “9-to-5”, so 9 May and 5 September.";
+    case 7:
+    case 11:
+      return "July and November: “7-Eleven”, so 11 July and 7 November.";
+    default:
+      return "Even months: the same number as the month (4/4, 6/6, 8/8, 10/10, 12/12).";
+  }
+}
+
+function explainMonth(s, n = 3) {
+  return `<p><strong>${n}. Month anchor:</strong><br>
+    &bull; ${monthAnchorRule(s.year, s.month)}<br>
+    &bull; In ${monthName(s.month - 1)} ${s.year}, Doomsday falls on the <strong>${ordinal(s.monthAnchor)}</strong>.<br>
+    &bull; Distance: ${s.day} &minus; ${s.monthAnchor} = <strong>${s.dayDiff}</strong> days.</p>`;
+}
+
+// Weekday of `targetDay`, given that `anchorDay` falls on weekday `anchorWd`.
+function explainDistance(anchorDay, anchorWd, targetDay) {
+  const diff = targetDay - anchorDay;
+  let nearest = anchorDay + 7 * Math.round(diff / 7);
+  if (nearest < 1) nearest += 7; // stay inside the month
+  if (nearest > 31) nearest -= 7;
+  const offset = targetDay - nearest;
+  const result = mod(anchorWd + diff, 7);
+  const step =
+    nearest === anchorDay
+      ? ""
+      : `&bull; Jump by weeks: the ${ordinal(nearest)} is also a ${DAYS_SUN_FIRST[anchorWd]}.<br>`;
+  const move =
+    offset === 0
+      ? `&bull; That's the target day itself.`
+      : `&bull; The ${ordinal(targetDay)} is ${Math.abs(offset)} day${Math.abs(offset) === 1 ? "" : "s"} ${offset > 0 ? "later" : "earlier"}.`;
+  return `<p>${step}${move}</p>
+    <p class="pt-2 border-t border-coal-800 text-base text-gray-300">
+      <strong>Result:</strong> (${anchorWd} + ${diff}) mod 7 =
+      <strong>${result} (${DAYS_SUN_FIRST[result]})</strong>.</p>`;
+}
+
+function explainResult(s) {
+  return `<p class="pt-2 border-t border-coal-800 text-base text-gray-300">
+    <strong>Result:</strong> (${s.yearDoomsday} + ${s.dayDiff}) mod 7 =
+    <strong>${s.result} (${DAYS_SUN_FIRST[s.result]})</strong>.</p>`;
+}
+
 // ---------------------------------------------------------------------------
 // Date formatting preferences
 // ---------------------------------------------------------------------------
@@ -192,8 +319,9 @@ function isValidHistoryEntry(e) {
   return (
     e !== null &&
     typeof e === "object" &&
-    typeof e.date === "string" &&
-    !isNaN(Date.parse(e.date)) &&
+    (e.date === undefined ||
+      (typeof e.date === "string" && !isNaN(Date.parse(e.date)))) &&
+    (e.question === undefined || typeof e.question === "string") &&
     typeof e.time === "number" &&
     Number.isFinite(e.time) &&
     e.time >= 0 &&
@@ -201,17 +329,17 @@ function isValidHistoryEntry(e) {
   );
 }
 
-function loadHistory() {
+function loadHistory(key = STORAGE_KEYS.history) {
   try {
-    const data = JSON.parse(localStorage.getItem(STORAGE_KEYS.history));
+    const data = JSON.parse(localStorage.getItem(key));
     return Array.isArray(data) ? data.filter(isValidHistoryEntry) : [];
   } catch (_) {
     return [];
   }
 }
 
-function saveHistory(history) {
-  localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(history));
+function saveHistory(history, key = STORAGE_KEYS.history) {
+  localStorage.setItem(key, JSON.stringify(history));
 }
 
 // ---------------------------------------------------------------------------
@@ -334,4 +462,276 @@ function createToolbar(containerId, items) {
 
   refresh();
   return refresh;
+}
+
+// ---------------------------------------------------------------------------
+// Nav bar
+// ---------------------------------------------------------------------------
+
+function renderNav(containerId = "nav") {
+  const nav = document.getElementById(containerId);
+  const current = location.pathname.split("/").pop() || "index.html";
+  nav.className =
+    "w-full border-b border-coal-800 bg-coal-900/60 px-4 py-3 flex flex-wrap gap-2 justify-center";
+  for (const page of PAGES) {
+    const a = document.createElement("a");
+    a.href = page.href;
+    a.textContent = page.label;
+    const active = page.href === current;
+    a.className =
+      "px-3 py-1.5 rounded-lg text-sm font-medium transition " +
+      (active
+        ? "bg-emerald-500 text-black"
+        : "text-gray-400 hover:text-gray-200 hover:bg-coal-800");
+    if (active) a.setAttribute("aria-current", "page");
+    nav.appendChild(a);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Generated panels. createPanel returns the body element to fill.
+// ---------------------------------------------------------------------------
+
+function createPanel(parent, id, title, { wide = false, onOpen } = {}) {
+  const panel = document.createElement("div");
+  panel.id = id;
+  panel.className = `hidden ${wide ? "max-w-2xl" : "max-w-xl"} mx-auto bg-coal-900 border border-coal-700 rounded-2xl p-6 text-left shadow-2xl space-y-4`;
+  panel.innerHTML = `
+    <div class="flex justify-between items-center border-b border-coal-800 pb-3">
+      <h2 class="text-lg font-bold text-gray-100"></h2>
+      <button type="button" class="text-gray-500 hover:text-gray-300 text-sm">✕ Close</button>
+    </div>
+    <div></div>`;
+  panel.querySelector("h2").textContent = title;
+  panel.querySelector("button").onclick = () => Panels.hide(id);
+  parent.appendChild(panel);
+  Panels.register(id, { onOpen });
+  return panel.lastElementChild;
+}
+
+// Year range panel. Calls onApply(range) after saving a valid range.
+function createRangePanel(parent, onApply) {
+  const id = "range-panel";
+  const inputCls =
+    "w-full bg-coal-950 border border-coal-800 rounded-xl px-3 py-2 text-gray-200 focus:outline-none focus:border-emerald-500";
+  const body = createPanel(parent, id, "Year Range", {
+    onOpen() {
+      const r = loadYearRange();
+      body.querySelector("#range-start").value = r.start;
+      body.querySelector("#range-end").value = r.end;
+      body.querySelector("#range-error").classList.add("hidden");
+    },
+  });
+  body.className = "space-y-4";
+  body.innerHTML = `
+    <div class="grid grid-cols-2 gap-4 text-sm">
+      <label class="space-y-1 block">
+        <span class="text-xs text-gray-500 uppercase block">Start Year</span>
+        <input id="range-start" type="number" min="${MIN_YEAR}" max="${MAX_YEAR}" class="${inputCls}" />
+      </label>
+      <label class="space-y-1 block">
+        <span class="text-xs text-gray-500 uppercase block">End Year</span>
+        <input id="range-end" type="number" min="${MIN_YEAR}" max="${MAX_YEAR}" class="${inputCls}" />
+      </label>
+    </div>
+    <p id="range-error" class="hidden text-xs text-red-400"></p>
+    <button type="button" class="w-full py-2.5 bg-emerald-500 hover:bg-emerald-600 font-bold text-black rounded-xl text-sm transition">Apply</button>`;
+
+  const apply = () => {
+    const s = parseInt(body.querySelector("#range-start").value, 10);
+    const e = parseInt(body.querySelector("#range-end").value, 10);
+    const err = rangeError(s, e);
+    const errEl = body.querySelector("#range-error");
+    if (err) {
+      errEl.textContent = err;
+      errEl.classList.remove("hidden");
+      return;
+    }
+    const range = { start: s, end: e };
+    saveYearRange(range);
+    Panels.hide(id);
+    onApply(range);
+  };
+  body.querySelector("button").onclick = apply;
+  body.querySelectorAll("input").forEach((input) =>
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        apply();
+      }
+    }),
+  );
+}
+
+// Stats panel for one history list. Returns { history, add(entry), render }.
+function createStatsPanel(parent, storageKey, { exportName, bucketSeconds = 3 } = {}) {
+  const id = "stats-panel";
+  const stats = { history: loadHistory(storageKey) };
+  const body = createPanel(parent, id, "Statistics", {
+    wide: true,
+    onOpen: () => stats.render(),
+  });
+  body.className = "space-y-6";
+  const tile = (label, statId) => `
+    <div class="bg-coal-950 p-3 rounded-xl border border-coal-800">
+      <div class="text-xs text-gray-500 uppercase">${label}</div>
+      <div data-stat="${statId}" class="text-xl font-bold text-gray-200 mt-1"></div>
+    </div>`;
+  const smallBtn =
+    "px-3 py-1.5 bg-coal-800 hover:bg-coal-700 text-xs rounded-lg font-medium transition";
+  body.innerHTML = `
+    <div class="grid grid-cols-3 gap-3 text-center">
+      ${tile("Answers", "total")}${tile("Avg. Time (correct)", "avg")}${tile("Accuracy", "accuracy")}
+    </div>
+    <div>
+      <h3 class="text-sm font-semibold text-gray-400 mb-2">Time Distribution (correct answers)</h3>
+      <div class="bg-coal-950 p-4 rounded-xl border border-coal-800 h-40 flex items-end">
+        <div data-empty class="text-xs text-gray-600 m-auto">No correct answers yet.</div>
+        <svg data-chart class="w-full h-full hidden"></svg>
+      </div>
+    </div>
+    <div class="flex flex-wrap gap-2 pt-2 border-t border-coal-800 justify-between items-center">
+      <div class="flex gap-2">
+        <button type="button" data-export class="${smallBtn}">Export JSON</button>
+        <button type="button" data-import class="${smallBtn}">Import JSON</button>
+        <input type="file" accept=".json,application/json" class="hidden" />
+      </div>
+      <button type="button" data-reset class="px-3 py-1.5 bg-red-950/40 text-red-400 hover:bg-red-900/40 border border-red-900/50 text-xs rounded-lg font-medium transition">Delete History</button>
+    </div>`;
+
+  const $ = (sel) => body.querySelector(sel);
+  const save = () => saveHistory(stats.history, storageKey);
+
+  stats.add = (entry) => {
+    stats.history.push(entry);
+    save();
+    if (Panels.isOpen(id)) stats.render();
+  };
+
+  stats.render = () => {
+    const h = stats.history;
+    const correct = h.filter((d) => d.correct);
+    $('[data-stat="total"]').textContent = h.length;
+    $('[data-stat="accuracy"]').textContent =
+      `${h.length ? Math.round((correct.length / h.length) * 100) : 0}%`;
+    const avg = correct.length
+      ? correct.reduce((sum, d) => sum + d.time, 0) / correct.length
+      : 0;
+    $('[data-stat="avg"]').textContent = `${(avg / 1000).toFixed(2)}s`;
+
+    const svg = $("[data-chart]");
+    $("[data-empty]").classList.toggle("hidden", correct.length > 0);
+    svg.classList.toggle("hidden", correct.length === 0);
+    if (!correct.length) return;
+    drawHistogram(svg, correct, bucketSeconds);
+  };
+
+  $("[data-export]").onclick = () => {
+    const blob = new Blob([JSON.stringify(stats.history, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${exportName || storageKey}_${new Date().toISOString().split("T")[0]}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
+
+  const fileInput = $('input[type="file"]');
+  $("[data-import]").onclick = () => fileInput.click();
+  fileInput.onchange = () => {
+    const file = fileInput.files[0];
+    fileInput.value = ""; // allow importing the same file again
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      let parsed;
+      try {
+        parsed = JSON.parse(e.target.result);
+      } catch (_) {
+        alert("Import failed: the file isn't valid JSON.");
+        return;
+      }
+      if (!Array.isArray(parsed)) {
+        alert("Import failed: expected a list of answers, like the files Export JSON creates.");
+        return;
+      }
+      const valid = parsed.filter(isValidHistoryEntry);
+      const skipped = parsed.length - valid.length;
+      if (parsed.length > 0 && valid.length === 0) {
+        alert("Import failed: none of the entries in the file look like answers.");
+        return;
+      }
+      const question =
+        `Replace your current ${stats.history.length} answers with ${valid.length} from the file?` +
+        (skipped ? `\n${skipped} invalid entries will be skipped.` : "");
+      if (!confirm(question)) return;
+      stats.history = valid;
+      save();
+      stats.render();
+      alert(`Imported ${valid.length} answers.`);
+    };
+    reader.onerror = () => alert("Import failed: the file couldn't be read.");
+    reader.readAsText(file);
+  };
+
+  $("[data-reset]").onclick = () => {
+    if (confirm("Delete all your saved answers on this page? This can't be undone.")) {
+      stats.history = [];
+      localStorage.removeItem(storageKey);
+      stats.render();
+    }
+  };
+
+  return stats;
+}
+
+function drawHistogram(svg, solves, bucketSeconds) {
+  const NS = "http://www.w3.org/2000/svg";
+  const n = 6;
+  const labels = Array.from({ length: n }, (_, i) =>
+    i < n - 1 ? `${i * bucketSeconds}-${(i + 1) * bucketSeconds}s` : `${i * bucketSeconds}s+`,
+  );
+  const buckets = new Array(n).fill(0);
+  solves.forEach((s) => {
+    buckets[Math.min(Math.floor(s.time / (bucketSeconds * 1000)), n - 1)]++;
+  });
+
+  svg.innerHTML = "";
+  const maxCount = Math.max(...buckets);
+  const width = svg.clientWidth || 500;
+  const height = 120;
+  const maxBar = 80;
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  const slot = width / n;
+  const barWidth = slot * 0.85;
+  const gap = slot * 0.15;
+
+  const addText = (x, y, fill, content) => {
+    const t = document.createElementNS(NS, "text");
+    t.setAttribute("x", x);
+    t.setAttribute("y", y);
+    t.setAttribute("fill", fill);
+    t.setAttribute("font-size", "10");
+    t.setAttribute("text-anchor", "middle");
+    t.textContent = content;
+    svg.appendChild(t);
+  };
+
+  buckets.forEach((count, i) => {
+    const h = maxCount ? (count / maxCount) * maxBar : 0;
+    const x = i * slot + gap / 2;
+    const y = height - 25 - h;
+    const rect = document.createElementNS(NS, "rect");
+    rect.setAttribute("x", x);
+    rect.setAttribute("y", y);
+    rect.setAttribute("width", barWidth);
+    rect.setAttribute("height", h);
+    rect.setAttribute("fill", "#10b981");
+    rect.setAttribute("rx", "4");
+    svg.appendChild(rect);
+    if (count) addText(x + barWidth / 2, y - 8, "#9ca3af", count);
+    addText(x + barWidth / 2, height - 4, "#6b7280", labels[i]);
+  });
 }
