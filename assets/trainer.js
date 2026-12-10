@@ -14,6 +14,7 @@ let finished = false;
 let currentDate = null;
 let isFirstRound = true;
 let showExplanation = false;
+let refreshToolbar = () => {}; // set once the toolbar exists
 
 let formatConfig = loadFormatConfig();
 let historyData = loadHistory();
@@ -215,6 +216,7 @@ function generateExplanation(date) {
 function setExplanationVisible(visible) {
   showExplanation = visible;
   explanationPanel.classList.toggle("hidden", !visible);
+  refreshToolbar();
 }
 
 // ---------------------------------------------------------------------------
@@ -372,12 +374,27 @@ function onAdvanceKey(e) {
   else if (finished) newRound();
 }
 
+const panelItem = (key, label, id) => ({
+  key,
+  label,
+  run: () => Panels.toggle(id),
+  isActive: () => Panels.isOpen(id),
+});
+
+refreshToolbar = createToolbar("toolbar", [
+  {
+    key: "c",
+    label: "Calculation",
+    run: () => setExplanationVisible(!showExplanation),
+    isActive: () => showExplanation,
+  },
+  panelItem("t", "Tutorial", "tutorial-panel"),
+  panelItem("s", "Stats & Data", "stats-panel"),
+  panelItem("f", "Formats", "format-panel"),
+  panelItem("r", "Year Range", "range-panel"),
+]);
+
 registerShortcuts({
-  c: () => setExplanationVisible(!showExplanation),
-  t: () => Panels.toggle("tutorial-panel"),
-  s: () => Panels.toggle("stats-panel"),
-  f: () => Panels.toggle("format-panel"),
-  r: () => Panels.toggle("range-panel"),
   " ": onAdvanceKey,
   Enter: onAdvanceKey,
   "*": (e) => {

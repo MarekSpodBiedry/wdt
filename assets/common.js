@@ -221,6 +221,7 @@ function saveHistory(history) {
 const Panels = {
   _panels: {}, // id -> { onOpen }
   open: null,
+  onChange: null, // called after any panel opens or closes
 
   register(id, { onOpen } = {}) {
     this._panels[id] = { onOpen };
@@ -237,11 +238,13 @@ const Panels = {
     this.open = id;
     const { onOpen } = this._panels[id];
     if (onOpen) onOpen();
+    if (this.onChange) this.onChange();
   },
 
   hide(id) {
     document.getElementById(id).classList.add("hidden");
     if (this.open === id) this.open = null;
+    if (this.onChange) this.onChange();
   },
 
   toggle(id) {
@@ -268,4 +271,67 @@ function registerShortcuts(handlers) {
     const handler = handlers[key] || handlers["*"];
     if (handler) handler(e);
   });
+}
+
+// ---------------------------------------------------------------------------
+// Toolbar: every shortcut is also a button, so pages work on touch screens.
+//
+//   createToolbar("toolbar", [
+//     { key: "s", label: "Stats", run: () => Panels.toggle("stats-panel"),
+//       isActive: () => Panels.isOpen("stats-panel") },
+//   ]);
+//
+// Registers the keys too, so pass these to createToolbar, not registerShortcuts.
+// Call the returned refresh() after state changes elsewhere (createToolbar
+// already refreshes after its own actions and after Panels changes).
+// ---------------------------------------------------------------------------
+
+const TOOLBAR_BTN =
+  "inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-medium transition select-none";
+const TOOLBAR_IDLE =
+  "bg-coal-900 border-coal-700 text-gray-400 hover:bg-coal-800 hover:text-gray-200";
+const TOOLBAR_ACTIVE = "bg-emerald-500/10 border-emerald-500/60 text-emerald-300";
+
+function createToolbar(containerId, items) {
+  const container = document.getElementById(containerId);
+  container.className = "flex flex-wrap gap-2 justify-center";
+  container.setAttribute("role", "toolbar");
+
+  const buttons = items.map((item) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.title = `${item.label} (${item.key.toUpperCase()})`;
+    btn.innerHTML = `
+      <kbd class="hidden sm:inline px-1 bg-coal-950 border border-coal-700 rounded text-gray-500 font-mono">${item.key.toUpperCase()}</kbd>
+      <span></span>`;
+    btn.querySelector("span").textContent = item.label;
+    btn.addEventListener("click", () => {
+      item.run();
+      btn.blur(); // so Space/Enter don't re-press it
+      refresh();
+    });
+    container.appendChild(btn);
+    return btn;
+  });
+
+  function refresh() {
+    items.forEach((item, i) => {
+      const active = item.isActive ? item.isActive() : false;
+      buttons[i].className = `${TOOLBAR_BTN} ${active ? TOOLBAR_ACTIVE : TOOLBAR_IDLE}`;
+      buttons[i].setAttribute("aria-pressed", String(active));
+    });
+  }
+
+  const handlers = {};
+  items.forEach((item) => {
+    handlers[item.key.toLowerCase()] = () => {
+      item.run();
+      refresh();
+    };
+  });
+  registerShortcuts(handlers);
+  Panels.onChange = refresh;
+
+  refresh();
+  return refresh;
 }
