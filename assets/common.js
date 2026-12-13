@@ -529,7 +529,49 @@ function formatMonthYear(year, month /* 1-12 */, cfg = loadFormatConfig()) {
 
 // ---------------------------------------------------------------------------
 // Answer history
+//
+// Every answer saved with ANSWER_VERSION 1 carries (see submit() in drill.js):
+//   v              answer format version (ANSWER_VERSION)
+//   id             unique id, so backups from several devices can be merged
+//   question, keys the text shown and the question's parts ("yy:26", ...)
+//   q              the whole question, as the drill made it
+//   given, expected  the answer picked and the right one (0-6)
+//   correct, time  right or wrong, and the time to answer (ms)
+//   shownAt, at    when the question appeared and when it was answered (ms)
+//   mode, bias     "random" or "weak", and each key's weak-spot weight then
+//   input, peeked  "key" or "click"; was the Calculation panel open first
+//   session, n     this page visit's id and the answer's number in it
+//   settings       { methods, range, mod7, shared } in use
+//   tz, touch      time zone offset (minutes) and a touch screen or not
+// Older answers lack some fields, so every field but time and correct stays
+// optional when loading. Changing these fields bumps ANSWER_VERSION, and
+// answers of every older version must still load (see the backup rule below).
 // ---------------------------------------------------------------------------
+
+const ANSWER_VERSION = 1;
+
+function newAnswerId() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+// Answers saved before ids existed get one made from their content, so the
+// same old answer gets the same id on every device and merges as one.
+function legacyAnswerId(e) {
+  const s = JSON.stringify(e);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 16777619);
+    h2 = Math.imul(h2 ^ c, 2246822519) ^ (h2 >>> 13);
+  }
+  return `legacy-${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+const withId = (e) => (e.id ? e : { id: legacyAnswerId(e), ...e });
+
+const isOptional = (v, test) => v === undefined || test(v);
 
 function isValidHistoryEntry(e) {
   return (
@@ -548,21 +590,40 @@ function isValidHistoryEntry(e) {
     (e.item === undefined || typeof e.item === "string") &&
     (e.keys === undefined ||
       (Array.isArray(e.keys) && e.keys.every((k) => typeof k === "string" && k.includes(":")))) &&
-    [e.given, e.expected].every((v) => v === undefined || (Number.isInteger(v) && v >= 0 && v <= 6))
+    [e.given, e.expected].every((v) => v === undefined || (Number.isInteger(v) && v >= 0 && v <= 6)) &&
+    isOptional(e.id, (v) => typeof v === "string" && v.length > 0) &&
+    isOptional(e.v, Number.isInteger) &&
+    isOptional(e.session, (v) => typeof v === "string") &&
+    isOptional(e.n, Number.isInteger) &&
+    isOptional(e.shownAt, Number.isFinite) &&
+    isOptional(e.input, (v) => v === "key" || v === "click") &&
+    isOptional(e.peeked, (v) => typeof v === "boolean")
   );
 }
 
+// Valid answers of one drill, each with an id.
 function loadHistory(key = STORAGE_KEYS.history) {
   try {
     const data = JSON.parse(localStorage.getItem(key));
-    return Array.isArray(data) ? data.filter(isValidHistoryEntry) : [];
+    return Array.isArray(data) ? data.filter(isValidHistoryEntry).map(withId) : [];
   } catch (_) {
     return [];
   }
 }
 
+let warnedStorageFull = false;
+
 function saveHistory(history, key = STORAGE_KEYS.history) {
-  localStorage.setItem(key, JSON.stringify(history));
+  try {
+    localStorage.setItem(key, JSON.stringify(history));
+  } catch (_) {
+    // Browsers keep about 5 MB per site; a full store refuses to save.
+    if (!warnedStorageFull) {
+      warnedStorageFull = true;
+      alert("The browser's storage for this site is full, so new answers aren't being saved. " +
+        "Export a backup, then delete answers you don't need.");
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1038,22 +1099,38 @@ function averageOf(values, trim) {
 
 // Returns { 5: {current, best}, 12: ..., 100: ..., pb }. Values are ms,
 // Infinity for DNF, null when there aren't enough answers yet.
+//
+// Speed: a drill page calls this after every answer. The running state is
+// kept per history array, and only answers added since the last call are
+// processed (each costs one aoN per size), so the work doesn't grow with the
+// number of answers. A history that isn't the same array, or that got
+// shorter, starts over.
+const averagesState = new WeakMap();
+
 function rollingAverages(history) {
-  const values = history.filter(isBenchmarkEntry).map((e) => (e.correct ? e.time : Infinity));
+  let st = averagesState.get(history);
+  if (!st || st.done > history.length) {
+    st = { done: 0, values: [], best: Object.fromEntries(AVERAGES.map(({ n }) => [n, Infinity])), pb: Infinity };
+    averagesState.set(history, st);
+  }
+  for (; st.done < history.length; st.done++) {
+    const e = history[st.done];
+    if (!isBenchmarkEntry(e)) continue;
+    const v = e.correct ? e.time : Infinity;
+    st.values.push(v);
+    st.pb = Math.min(st.pb, v);
+    for (const { n, trim } of AVERAGES) {
+      if (st.values.length >= n) st.best[n] = Math.min(st.best[n], averageOf(st.values.slice(-n), trim));
+    }
+  }
   const out = {};
   for (const { n, trim } of AVERAGES) {
-    if (values.length < n) {
-      out[n] = { current: null, best: null };
-      continue;
-    }
-    let best = Infinity;
-    for (let end = n; end <= values.length; end++) {
-      best = Math.min(best, averageOf(values.slice(end - n, end), trim));
-    }
-    out[n] = { current: averageOf(values.slice(-n), trim), best };
+    out[n] =
+      st.values.length < n
+        ? { current: null, best: null }
+        : { current: averageOf(st.values.slice(-n), trim), best: st.best[n] };
   }
-  const pb = values.reduce((min, v) => Math.min(min, v), Infinity);
-  out.pb = pb === Infinity ? null : pb;
+  out.pb = st.pb === Infinity ? null : st.pb;
   return out;
 }
 
@@ -1138,38 +1215,6 @@ function breakdownRows(history, keyOf) {
 //     + 3 if never seen
 // ---------------------------------------------------------------------------
 
-// Returns weightOf(key), built from `history` grouped by keyOf(entry).
-function makeWeightFn(history, keyOf) {
-  const groups = new Map();
-  for (const e of history) {
-    const key = keyOf(e);
-    if (!key) continue;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(e);
-  }
-  const means = new Map();
-  for (const [key, list] of groups) {
-    const recent = list.filter((e) => e.correct).slice(-5);
-    if (recent.length) means.set(key, recent.reduce((s, e) => s + e.time, 0) / recent.length);
-  }
-  const sorted = [...means.values()].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  const median = sorted.length
-    ? sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
-    : 0;
-
-  const weightOf = (key) => {
-    const list = groups.get(key);
-    if (!list) return 1 + 3;
-    const wrong = list.slice(-5).filter((e) => !e.correct).length;
-    const mean = means.get(key);
-    const slow = mean !== undefined && median > 0 ? Math.max(0, mean / median - 1) : 0;
-    return 1 + 3 * wrong + 2 * slow;
-  };
-  weightOf.seen = (key) => groups.has(key);
-  return weightOf;
-}
-
 function weightedPick(list, weightOf) {
   const weights = list.map(weightOf);
   let r = Math.random() * weights.reduce((s, w) => s + w, 0);
@@ -1243,24 +1288,84 @@ function saveSharedWeak(on) {
   localStorage.setItem(SHARED_WEAK_KEY, on ? "1" : "0");
 }
 
-// One history's bias: weightOf(key), with weightOf.seen(key).
+// One history's bias: weightOf(key), with weightOf.seen(key). Each question
+// part only needs its last 5 answers (right or wrong) and last 5 correct
+// times, plus the median of all parts' means in its dimension.
+//
+// Speed: a drill page asks for this before every question. The summary is
+// kept per history array and only answers added since the last call are
+// processed, so the work doesn't grow with the number of answers. A history
+// that isn't the same array, or that got shorter, starts over.
+const biasState = new WeakMap();
+
 function historyWeightFn(history) {
-  const byDim = new Map();
-  for (const { id } of DIMENSIONS) byDim.set(id, makeWeightFn(history, (e) => entryKey(e, id)));
-  const weightOf = (key) => byDim.get(keyDim(key))(key);
-  weightOf.seen = (key) => byDim.get(keyDim(key)).seen(key);
+  let st = biasState.get(history);
+  if (!st || st.done > history.length) {
+    st = { done: 0, parts: new Map(), medians: new Map() };
+    biasState.set(history, st);
+  }
+  if (st.done < history.length) {
+    for (; st.done < history.length; st.done++) {
+      const e = history[st.done];
+      for (const { id } of DIMENSIONS) {
+        const key = entryKey(e, id);
+        if (!key) continue;
+        if (!st.parts.has(key)) st.parts.set(key, { last: [], correct: [] });
+        const p = st.parts.get(key);
+        p.last.push(e.correct);
+        if (p.last.length > 5) p.last.shift();
+        if (e.correct) {
+          p.correct.push(e.time);
+          if (p.correct.length > 5) p.correct.shift();
+        }
+      }
+    }
+    st.medians.clear();
+  }
+
+  const meanOf = (p) => (p.correct.length ? p.correct.reduce((a, b) => a + b, 0) / p.correct.length : undefined);
+  const medianOf = (dim) => {
+    if (!st.medians.has(dim)) {
+      const means = [];
+      for (const [key, p] of st.parts) {
+        const m = keyDim(key) === dim ? meanOf(p) : undefined;
+        if (m !== undefined) means.push(m);
+      }
+      means.sort((a, b) => a - b);
+      const mid = Math.floor(means.length / 2);
+      st.medians.set(dim, !means.length ? 0 : means.length % 2 ? means[mid] : (means[mid - 1] + means[mid]) / 2);
+    }
+    return st.medians.get(dim);
+  };
+
+  const weightOf = (key) => {
+    const p = st.parts.get(key);
+    if (!p) return 1 + 3;
+    const wrong = p.last.filter((c) => !c).length;
+    const mean = meanOf(p);
+    const median = medianOf(keyDim(key));
+    const slow = mean !== undefined && median > 0 ? Math.max(0, mean / median - 1) : 0;
+    return 1 + 3 * wrong + 2 * slow;
+  };
+  weightOf.seen = (key) => st.parts.has(key);
   return weightOf;
 }
 
 // The bias a page picks with. Without sharing: from this page's answers.
 // Shared: for each key, the average of the biases of every page that has
 // answered it (a key no page has seen counts as never seen).
+// Other drills' answers don't change while this page is open, so their
+// biases are worked out once per page visit.
+const otherDrillBias = new Map();
+
 function weakWeightFn(ownKey, ownHistory, shared) {
   const own = historyWeightFn(ownHistory);
   if (!shared) return own;
-  const all = DRILL_HISTORY_KEYS.map((key) =>
-    key === ownKey ? own : historyWeightFn(loadHistory(key)),
-  );
+  const all = DRILL_HISTORY_KEYS.map((key) => {
+    if (key === ownKey) return own;
+    if (!otherDrillBias.has(key)) otherDrillBias.set(key, historyWeightFn(loadHistory(key)));
+    return otherDrillBias.get(key);
+  });
   return (key) => {
     const seen = all.filter((w) => w.seen(key));
     if (!seen.length) return 1 + 3;
@@ -1297,105 +1402,331 @@ function weakDate(range, weightOf) {
 }
 
 // ---------------------------------------------------------------------------
-// Backup: one file with every drill's answers and every setting, which is
-// every saved key starting with "doomsday_". Older one-drill exports (a plain
-// list of answers) still import, into one drill.
+// Backup: every drill's answers and every setting (every saved key starting
+// with "doomsday_"), as a file or as text (base64, for copying between
+// devices). Importing either replaces everything, or merges: answers are
+// joined by their id (so a phone and a laptop backup combine without
+// doubles) and this device's settings stay.
+//
+// VERSIONING RULE: every backup carries `version: EXPORT_VERSION` and
+// `answerVersion: ANSWER_VERSION`. Any change to what a backup contains or
+// how it is laid out must
+//   1. bump EXPORT_VERSION, and
+//   2. keep every older version from MIN_IMPORT_VERSION on importable, by
+//      adding a step to migrateBackup() that turns version n into n + 1.
+// Backups older than MIN_IMPORT_VERSION (version 1, the first file format,
+// which had no answer ids) are refused. Answer fields follow the same rule with ANSWER_VERSION
+// (see the list above it).
 // ---------------------------------------------------------------------------
 
 const BACKUP_APP = "weekday-trainer";
+const EXPORT_VERSION = 2;
+const MIN_IMPORT_VERSION = 2;
+const TEXT_PREFIX = "WDT:";
 const appStorageKeys = () => Object.keys(localStorage).filter((k) => k.startsWith("doomsday_"));
 
-function exportBackup() {
+// The backup object. Drill histories go through loadHistory, so every answer
+// has its id.
+function makeBackup() {
   const data = {};
-  for (const k of appStorageKeys().sort()) data[k] = localStorage.getItem(k);
-  const backup = { app: BACKUP_APP, version: 1, exportedAt: new Date().toISOString(), data };
-  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+  for (const k of appStorageKeys().sort()) {
+    data[k] = DRILL_HISTORY_KEYS.includes(k) ? JSON.stringify(loadHistory(k)) : localStorage.getItem(k);
+  }
+  return {
+    app: BACKUP_APP,
+    version: EXPORT_VERSION,
+    answerVersion: ANSWER_VERSION,
+    exportedAt: new Date().toISOString(),
+    data,
+  };
+}
+
+function exportBackup() {
+  const blob = new Blob([JSON.stringify(makeBackup(), null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `weekday-trainer-backup_${localDayKey(Date.now())}.json`;
+  a.download = `weekday-trainer-backup_v${EXPORT_VERSION}_${localDayKey(Date.now())}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-// Imports a file after asking. A backup replaces every answer and setting.
-// A plain list of answers goes into the drill `pageKey` (null: no drill to
-// put it in). Calls onDone(message) after a change.
-function importFile(file, pageKey, onDone) {
-  const reader = new FileReader();
-  reader.onerror = () => alert("Import failed: the file couldn't be read.");
-  reader.onload = (e) => {
-    let parsed;
-    try {
-      parsed = JSON.parse(e.target.result);
-    } catch (_) {
-      alert("Import failed: the file isn't valid JSON.");
-      return;
-    }
-
-    if (Array.isArray(parsed)) {
-      if (!pageKey) {
-        alert("This file holds one drill's answers. Pick that drill in the drill filter, then import it again.");
-        return;
-      }
-      const valid = parsed.filter(isValidHistoryEntry);
-      const skipped = parsed.length - valid.length;
-      if (parsed.length > 0 && !valid.length) {
-        alert("Import failed: none of the entries in the file look like answers.");
-        return;
-      }
-      const label = (DRILLS.find((d) => d.storageKey === pageKey) || {}).label || pageKey;
-      const question =
-        `Replace your ${loadHistory(pageKey).length} ${label} answers with ${valid.length} from the file?` +
-        (skipped ? `\n${skipped} invalid entries will be skipped.` : "");
-      if (!confirm(question)) return;
-      saveHistory(valid, pageKey);
-      onDone(`Imported ${valid.length} answers into ${label}.`);
-      return;
-    }
-
-    if (!parsed || parsed.app !== BACKUP_APP || !parsed.data || typeof parsed.data !== "object") {
-      alert("Import failed: this isn't a Weekday Trainer backup or a list of answers.");
-      return;
-    }
-    let answers = 0;
-    const entries = Object.entries(parsed.data)
-      .filter(([k, v]) => k.startsWith("doomsday_") && typeof v === "string")
-      .map(([k, v]) => {
-        if (!DRILL_HISTORY_KEYS.includes(k)) return [k, v];
-        let list = [];
-        try {
-          list = JSON.parse(v);
-        } catch (_) {}
-        const valid = Array.isArray(list) ? list.filter(isValidHistoryEntry) : [];
-        answers += valid.length;
-        return [k, JSON.stringify(valid)];
-      });
-    const when = parsed.exportedAt ? ` from ${new Date(parsed.exportedAt).toLocaleString("en-GB")}` : "";
-    const question =
-      `Replace all your answers and settings with the backup${when}?\n` +
-      `It has ${answers} answers. Everything saved now is replaced.`;
-    if (!confirm(question)) return;
-    for (const k of appStorageKeys()) localStorage.removeItem(k);
-    for (const [k, v] of entries) localStorage.setItem(k, v);
-    onDone(`Imported the backup: ${answers} answers and all settings.`);
-  };
-  reader.readAsText(file);
+// Base64 of UTF-8 text, in chunks so big backups don't overflow the stack.
+function toBase64(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
 }
 
-// Wires an Import button to a hidden file input. After an import the page
-// reloads, so every chart, setting and toggle shows the new data.
-function bindImport(button, fileInput, pageKeyOf) {
-  button.onclick = () => fileInput.click();
+function fromBase64(b64) {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+const backupToText = () => TEXT_PREFIX + toBase64(JSON.stringify(makeBackup()));
+
+// Reads a backup from a file's or a pasted text's contents: JSON, or the
+// "WDT:" base64 text (spaces and line breaks ignored).
+function parseBackup(raw) {
+  const text = raw.trim();
+  if (text.startsWith("{")) return JSON.parse(text);
+  const b64 = text.replace(/^WDT:/, "").replace(/\s+/g, "");
+  return JSON.parse(fromBase64(b64));
+}
+
+// Brings a backup from any supported version up to EXPORT_VERSION.
+// Add one step per version bump: if (b.version === 2) { ...; b.version = 3; }
+function migrateBackup(backup) {
+  const b = structuredClone(backup);
+  return b;
+}
+
+// Checks a parsed backup. Returns an error message, or "" when it's usable.
+function backupError(b) {
+  if (!b || b.app !== BACKUP_APP || !b.data || typeof b.data !== "object") {
+    return "this isn't a Weekday Trainer backup.";
+  }
+  if (!Number.isInteger(b.version) || b.version < MIN_IMPORT_VERSION) {
+    return "this backup is from an older version of the app that's no longer supported.";
+  }
+  if (b.version > EXPORT_VERSION) {
+    return "this backup is from a newer version of the app. Reload the page and try again.";
+  }
+  return "";
+}
+
+// The valid answers of one drill in a backup, each with an id.
+function backupAnswers(b, key) {
+  let list = [];
+  try {
+    list = JSON.parse(b.data[key] || "[]");
+  } catch (_) {}
+  return Array.isArray(list) ? list.filter(isValidHistoryEntry).map(withId) : [];
+}
+
+// Applies a backup after asking. mode "replace": every answer and setting
+// becomes the backup's. mode "merge": answers the device doesn't have yet are
+// added (matched by id), sorted by time; settings stay. Returns a message
+// when something changed, or "" when nothing did.
+function applyBackup(parsed, mode) {
+  const error = backupError(parsed);
+  if (error) {
+    alert(`Import failed: ${error}`);
+    return "";
+  }
+  const b = migrateBackup(parsed);
+  const when = b.exportedAt ? ` from ${new Date(b.exportedAt).toLocaleString("en-GB")}` : "";
+
+  if (mode === "merge") {
+    const merged = [];
+    let added = 0;
+    for (const key of DRILL_HISTORY_KEYS) {
+      const mine = loadHistory(key);
+      const ids = new Set(mine.map((e) => e.id));
+      const incoming = backupAnswers(b, key).filter((e) => !ids.has(e.id));
+      if (!incoming.length) continue;
+      added += incoming.length;
+      // Answers without a time keep their place at the start.
+      const all = [...mine, ...incoming].map((e, i) => ({ e, i }));
+      all.sort((x, y) => (x.e.at ?? -Infinity) - (y.e.at ?? -Infinity) || x.i - y.i);
+      merged.push([key, all.map((x) => x.e)]);
+    }
+    if (!added) {
+      alert(`Nothing to merge: you already have every answer in the backup${when}.`);
+      return "";
+    }
+    if (!confirm(`Add ${added} answers from the backup${when} to yours? Your settings stay as they are.`)) return "";
+    for (const [key, list] of merged) saveHistory(list, key);
+    return `Merged: ${added} answers added.`;
+  }
+
+  let answers = 0;
+  const entries = Object.entries(b.data)
+    .filter(([k, v]) => k.startsWith("doomsday_") && typeof v === "string")
+    .map(([k, v]) => {
+      if (!DRILL_HISTORY_KEYS.includes(k)) return [k, v];
+      const list = backupAnswers(b, k);
+      answers += list.length;
+      return [k, JSON.stringify(list)];
+    });
+  if (!confirm(`Replace all your answers and settings with the backup${when}?\nIt has ${answers} answers. Everything saved now is replaced.`)) {
+    return "";
+  }
+  for (const k of appStorageKeys()) localStorage.removeItem(k);
+  for (const [k, v] of entries) localStorage.setItem(k, v);
+  return `Imported the backup: ${answers} answers and all settings.`;
+}
+
+// Deletes the answers of one drill (its storage key) or of every drill
+// (null), after asking. Settings stay. Returns true if anything was deleted.
+function deleteAnswers(storageKey) {
+  const drill = DRILLS.find((d) => d.storageKey === storageKey);
+  const keys = drill ? [drill.storageKey] : DRILL_HISTORY_KEYS;
+  const count = keys.reduce((n, k) => n + loadHistory(k).length, 0);
+  const what = drill ? `all ${count} ${drill.label} answers` : `all ${count} answers from every drill`;
+  if (!confirm(`Delete ${what}? Settings stay. This can't be undone (export a backup first to keep a copy).`)) {
+    return false;
+  }
+  for (const k of keys) {
+    localStorage.removeItem(k);
+    localStorage.removeItem(`${k}_weak`);
+  }
+  return true;
+}
+
+// The Data controls, the same on every drill's Stats panel and the Stats
+// page: export (file or text), import (merge or replace, from a file or
+// text) and delete (one drill or all). `drillKey()` names the drill for
+// "Delete this drill" (null hides it). Changes reload the page.
+function createDataControls(container, { drillKey, drillLabel = "this drill" }) {
+  const btn =
+    "px-3 py-1.5 bg-coal-800 hover:bg-coal-700 text-xs text-gray-200 rounded-lg font-medium transition";
+  const danger =
+    "px-3 py-1.5 bg-red-950/40 text-red-400 hover:bg-red-900/40 border border-red-900/50 text-xs rounded-lg font-medium transition";
+  const label = (text) => `<span class="text-xs text-gray-500 w-16 shrink-0">${text}</span>`;
+  container.innerHTML = `
+    <div class="space-y-3 text-left">
+      <div class="flex flex-wrap items-center gap-2">${label("Export")}
+        <button type="button" data-export-file class="${btn}">Download file</button>
+        <button type="button" data-export-text class="${btn}">Copy as text</button>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">${label("Import")}
+        <span data-mode></span>
+        <button type="button" data-import-file class="${btn}">From file</button>
+        <button type="button" data-import-text class="${btn}">From text</button>
+        <input type="file" accept=".json,application/json,text/plain" class="hidden" />
+      </div>
+      <div data-text-box class="hidden space-y-2">
+        <textarea data-text rows="4" spellcheck="false" class="w-full bg-coal-950 border border-coal-800 rounded-xl px-3 py-2 text-xs font-mono text-gray-300 focus:outline-none focus:border-emerald-500"></textarea>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" data-text-go class="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-xs text-black rounded-lg font-bold transition"></button>
+          <button type="button" data-text-close class="${btn}">Close</button>
+          <span data-text-note class="text-xs text-gray-500"></span>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">${label("Delete")}
+        <button type="button" data-delete-this class="${danger}"></button>
+        <button type="button" data-delete-all class="${danger}">All drills' answers</button>
+      </div>
+      <p class="text-xs text-gray-500">Merge adds answers you don't have yet and keeps your settings, so practice on a phone and a laptop can be joined. Replace swaps everything for the backup.</p>
+    </div>`;
+  const $ = (s) => container.querySelector(s);
+  let mode = "merge";
+  const modeEl = $("[data-mode]");
+  const renderMode = () => {
+    modeEl.innerHTML = "";
+    modeEl.className = "inline-flex gap-1 p-1 rounded-lg bg-coal-950 border border-coal-800";
+    for (const [id, text] of [["merge", "Merge"], ["replace", "Replace"]]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = text;
+      b.className =
+        "px-2.5 py-1 rounded-md text-xs font-medium transition " +
+        (id === mode ? "bg-emerald-500 text-black" : "text-gray-400 hover:text-gray-200");
+      b.onclick = () => {
+        mode = id;
+        renderMode();
+      };
+      modeEl.appendChild(b);
+    }
+  };
+  renderMode();
+
+  const finish = (message) => {
+    if (!message) return;
+    alert(message);
+    location.reload();
+  };
+  const importRaw = (raw) => {
+    let parsed;
+    try {
+      parsed = parseBackup(raw);
+    } catch (_) {
+      alert("Import failed: that isn't a backup file or backup text.");
+      return;
+    }
+    finish(applyBackup(parsed, mode));
+  };
+
+  // Export.
+  $("[data-export-file]").onclick = exportBackup;
+  const box = $("[data-text-box]");
+  const textEl = $("[data-text]");
+  const go = $("[data-text-go]");
+  const note = $("[data-text-note]");
+  let textAction = null;
+  $("[data-export-text]").onclick = async () => {
+    const text = backupToText();
+    box.classList.remove("hidden");
+    textEl.value = text;
+    textEl.readOnly = true;
+    textAction = "copy";
+    go.textContent = "Copy again";
+    try {
+      await navigator.clipboard.writeText(text);
+      note.textContent = `Copied ${Math.round(text.length / 1024)} KB of text. Paste it on the other device.`;
+    } catch (_) {
+      textEl.select();
+      note.textContent = "Select the text and copy it by hand.";
+    }
+  };
+
+  // Import.
+  const fileInput = $('input[type="file"]');
+  $("[data-import-file]").onclick = () => fileInput.click();
   fileInput.onchange = () => {
     const file = fileInput.files[0];
     fileInput.value = ""; // allow importing the same file again
     if (!file) return;
-    importFile(file, pageKeyOf(), (message) => {
-      alert(message);
-      location.reload();
-    });
+    const reader = new FileReader();
+    reader.onerror = () => alert("Import failed: the file couldn't be read.");
+    reader.onload = (e) => importRaw(String(e.target.result));
+    reader.readAsText(file);
   };
+  $("[data-import-text]").onclick = () => {
+    box.classList.remove("hidden");
+    textEl.value = "";
+    textEl.readOnly = false;
+    textEl.focus();
+    textAction = "import";
+    go.textContent = "Import text";
+    note.textContent = "Paste the text from Copy as text.";
+  };
+  go.onclick = async () => {
+    if (textAction === "import") {
+      if (textEl.value.trim()) importRaw(textEl.value);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(textEl.value);
+      note.textContent = "Copied.";
+    } catch (_) {
+      textEl.select();
+      note.textContent = "Select the text and copy it by hand.";
+    }
+  };
+  $("[data-text-close]").onclick = () => {
+    box.classList.add("hidden");
+    textEl.value = "";
+  };
+
+  // Delete.
+  const delThis = $("[data-delete-this]");
+  const refreshDelete = () => {
+    const key = drillKey();
+    delThis.classList.toggle("hidden", !key);
+    const drill = DRILLS.find((d) => d.storageKey === key);
+    delThis.textContent = `${drill ? drill.label : drillLabel}'s answers`;
+  };
+  refreshDelete();
+  delThis.onclick = () => deleteAnswers(drillKey()) && location.reload();
+  $("[data-delete-all]").onclick = () => deleteAnswers(null) && location.reload();
+  return { refresh: refreshDelete };
 }
 
 // Stats panel for one history list. Returns { history, add(entry), render, averages }.
@@ -1414,8 +1745,6 @@ function createStatsPanel(parent, storageKey, { bucketSeconds = 3 } = {}) {
       <div class="text-xs text-gray-500 uppercase">${label}</div>
       <div data-stat="${statId}" class="text-xl font-bold text-gray-200 mt-1"></div>
     </div>`;
-  const smallBtn =
-    "px-3 py-1.5 bg-coal-800 hover:bg-coal-700 text-xs rounded-lg font-medium transition";
   const avgRows = AVERAGES.map(
     ({ n }) => `<tr class="border-t border-coal-800">
       <td class="py-1.5 px-3 text-gray-400">ao${n}</td>
@@ -1461,14 +1790,7 @@ function createStatsPanel(parent, storageKey, { bucketSeconds = 3 } = {}) {
         <svg data-chart class="w-full h-full hidden"></svg>
       </div>
     </div>
-    <div class="flex flex-wrap gap-2 pt-2 border-t border-coal-800 justify-between items-center">
-      <div class="flex gap-2">
-        <button type="button" data-export class="${smallBtn}" title="One file with every drill's answers and every setting">Export backup</button>
-        <button type="button" data-import class="${smallBtn}" title="A backup, or an older one-drill export for this drill">Import</button>
-        <input type="file" accept=".json,application/json" class="hidden" />
-      </div>
-      <button type="button" data-reset class="px-3 py-1.5 bg-red-950/40 text-red-400 hover:bg-red-900/40 border border-red-900/50 text-xs rounded-lg font-medium transition">Delete History</button>
-    </div>`;
+    <div data-data class="pt-4 border-t border-coal-800"></div>`;
 
   const $ = (sel) => body.querySelector(sel);
   const save = () => saveHistory(stats.history, storageKey);
@@ -1564,17 +1886,7 @@ function createStatsPanel(parent, storageKey, { bucketSeconds = 3 } = {}) {
     drawHistogram(svg, correct, bucketSeconds);
   };
 
-  $("[data-export]").onclick = exportBackup;
-  bindImport($("[data-import]"), $('input[type="file"]'), () => storageKey);
-
-  $("[data-reset]").onclick = () => {
-    if (confirm("Delete all your saved answers on this page? This can't be undone.")) {
-      stats.history = [];
-      localStorage.removeItem(storageKey);
-      stats.render();
-      if (stats.onChange) stats.onChange();
-    }
-  };
+  createDataControls($("[data-data]"), { drillKey: () => storageKey });
 
   return stats;
 }

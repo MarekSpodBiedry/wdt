@@ -105,12 +105,9 @@ function runDrill(cfg) {
   }
   if (localStorage.getItem(weakKey) === "1") setMode("weak");
 
-  function nextQuestion() {
-    if (state.mode === "weak") {
-      return cfg.weakGenerate(range, weakWeightFn(cfg.storageKey, stats.history, shared));
-    }
-    return cfg.generate(range);
-  }
+  // This page visit, so answers can be grouped by session.
+  const session = newAnswerId();
+  let answerCount = 0;
 
   // -------------------------------------------------------------------------
   // Answer area
@@ -144,7 +141,7 @@ function runDrill(cfg) {
     btn.onclick = () => {
       btn.blur(); // so Space/Enter don't press it again
       if (state.firstRound || state.finished) advance();
-      else submit(buttonValues[i]);
+      else submit(buttonValues[i], "click");
     };
     answersEl.appendChild(btn);
     return btn;
@@ -179,8 +176,13 @@ function runDrill(cfg) {
     state.finished = false;
     setExplanationVisible(false);
 
+    // The bias every question is picked with (and saved with), weak or not.
+    const weightOf = weakWeightFn(cfg.storageKey, stats.history, shared);
     state.qMode = state.mode;
-    state.q = nextQuestion();
+    state.q = state.mode === "weak" ? cfg.weakGenerate(range, weightOf) : cfg.generate(range);
+    state.bias = Object.fromEntries(cfg.keys(state.q).map((k) => [k, +weightOf(k).toFixed(2)]));
+    state.shownAt = Date.now();
+    state.peeked = false;
     promptEl.textContent = cfg.render(state.q);
     renderExplanation();
     timerEl.textContent = " ";
@@ -190,7 +192,8 @@ function runDrill(cfg) {
     state.startTime = performance.now();
   }
 
-  function submit(value) {
+  // `input`: "key" or "click", saved with the answer.
+  function submit(value, input) {
     if (state.finished || state.firstRound) return;
     const elapsed = performance.now() - state.startTime;
     timerEl.textContent = `${formatElapsed(elapsed)} · Space for next`;
@@ -205,16 +208,30 @@ function runDrill(cfg) {
       setBg(buttonFor(correctValue), correctLightBg);
     }
 
+    // Everything known about this answer, used or not yet (fields are listed
+    // above ANSWER_VERSION in common.js).
     stats.add({
+      v: ANSWER_VERSION,
+      id: newAnswerId(),
       question: cfg.render(state.q),
       ...(cfg.historyEntry ? cfg.historyEntry(state.q) : {}),
       keys: cfg.keys(state.q),
-      given: value, // the answer clicked and the right one, 0-6, for the mix-ups chart
+      q: JSON.parse(JSON.stringify(state.q)),
+      given: value,
       expected: correctValue,
       time: elapsed,
       correct: isCorrect,
+      shownAt: state.shownAt,
       at: Date.now(),
       mode: state.qMode,
+      bias: state.bias,
+      input,
+      peeked: state.peeked,
+      session,
+      n: ++answerCount,
+      settings: { methods: loadMethods(), range, mod7: loadMod7(), shared },
+      tz: new Date().getTimezoneOffset(),
+      touch: window.matchMedia("(pointer: coarse)").matches,
     });
     showLiveAverages();
 
@@ -248,6 +265,7 @@ function runDrill(cfg) {
   renderExplanation();
 
   function setExplanationVisible(visible) {
+    if (visible && !state.finished && !state.firstRound) state.peeked = true;
     state.showExplanation = visible;
     explanationPanel.classList.toggle("hidden", !visible);
     refreshToolbar();
@@ -332,7 +350,7 @@ function runDrill(cfg) {
     "*": (e) => {
       if (!/^[0-9]$/.test(e.key) || state.firstRound || state.finished) return;
       const v = digitValue(Number(e.key));
-      if (v !== null) submit(v);
+      if (v !== null) submit(v, "key");
     },
   });
 

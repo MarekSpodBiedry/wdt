@@ -264,27 +264,24 @@ drillSelect.onchange = () => {
   history.replaceState(null, "", filter.drill === "all" ? location.pathname : `?drill=${filter.drill}`);
   renderAll();
 };
-// Backup: the same Export / Import as every drill's Stats panel. An older
-// one-drill file goes into the drill picked in the filter.
-const backup = document.createElement("div");
-backup.className = "flex gap-2 ml-auto";
-backup.innerHTML = `
-  <button type="button" data-export class="px-3 py-2 bg-coal-900 border border-coal-700 hover:bg-coal-800 text-xs text-gray-300 rounded-xl font-medium transition" title="One file with every drill's answers and every setting">Export backup</button>
-  <button type="button" data-import class="px-3 py-2 bg-coal-900 border border-coal-700 hover:bg-coal-800 text-xs text-gray-300 rounded-xl font-medium transition" title="A backup, or an older one-drill export">Import</button>
-  <input type="file" accept=".json,application/json" class="hidden" />`;
-backup.querySelector("[data-export]").onclick = exportBackup;
-bindImport(backup.querySelector("[data-import]"), backup.querySelector("input"), () =>
-  filter.drill === "all" ? null : filter.drill,
-);
-
 $("[data-filters]").append(
   drillSelect,
   segmented(RANGES, filter.range, (id) => {
     filter.range = id;
     renderAll();
   }),
-  backup,
 );
+
+// Data: the same controls as every drill's Stats panel. "This drill" is the
+// drill picked in the filter.
+const dataCard = document.createElement("section");
+dataCard.className = "bg-coal-900 border border-coal-700 rounded-2xl p-5 space-y-3";
+dataCard.innerHTML = `<h2 class="text-lg font-bold text-gray-100">Data</h2><div data-data></div>`;
+$("[data-section='answers']").after(dataCard);
+const dataControls = createDataControls(dataCard.querySelector("[data-data]"), {
+  drillKey: () => (filter.drill === "all" ? null : filter.drill),
+});
+drillSelect.addEventListener("change", () => dataControls.refresh());
 
 const METRICS = [
   { id: "bias", label: "Weak-spot bias" },
