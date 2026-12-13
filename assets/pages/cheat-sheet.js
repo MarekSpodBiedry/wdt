@@ -88,8 +88,10 @@ document.getElementById("app").innerHTML = `
           Then count from the month's Doomsday day to the date.</li>
         <li><strong>Odd + 11:</strong> if YY is odd add 11, halve, if odd add 11, mod 7, then 7 minus that.
           Year Doomsday = anchor + that.</li>
+        <li><strong>Lookup:</strong> know the year offset of every YY by heart (table below).
+          Year Doomsday = anchor + offset.</li>
         <li><strong>Codes:</strong> weekday = (Y + M + D) mod 7. Y = Year Doomsday, M = month code, D = day mod 7.</li>
-        <li><strong>Year offset:</strong> (YY + YY ÷ 4, rounded down) mod 7. All three methods give this same number.</li>
+        <li><strong>Year offset:</strong> (YY + YY ÷ 4, rounded down) mod 7. Every year method gives this same number.</li>
         <li><strong>Month's 0th day:</strong> (Y + M) mod 7. The 0th is the day before the 1st.</li>
       </ul>`)}
 

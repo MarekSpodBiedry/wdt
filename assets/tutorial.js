@@ -135,7 +135,20 @@ const TUTORIAL_HTML = `
 
 <div>
   <h3 class="text-gray-200 font-semibold mb-2">
-    4. Fixed Month Anchors
+    4. Year Doomsday: Lookup
+  </h3>
+  <p>
+    The fastest way: know each YY's year offset by heart, a number 0&ndash;6
+    (it equals <code class="text-gray-300">(YY + YY ÷ 4) mod 7</code>). Then
+    Year Doomsday = century anchor + offset, mod 7. Train it with the Year
+    Offset drill; the Cheat Sheet has all 100.
+  </p>
+  <p class="mt-2">Example, 2026: offset of 26 is 4. Anchor 2 + 4 = 6 (Saturday).</p>
+</div>
+
+<div>
+  <h3 class="text-gray-200 font-semibold mb-2">
+    5. Fixed Month Anchors
   </h3>
   <p>These benchmark days always fall directly on Doomsday:</p>
   <ul class="list-disc pl-5 space-y-1">
@@ -157,7 +170,7 @@ const TUTORIAL_HTML = `
 
 <div>
   <h3 class="text-gray-200 font-semibold mb-2">
-    5. The Codes Method (Y + M + D)
+    6. The Codes Method (Y + M + D)
   </h3>
   <p>
     Instead of counting from the month's Doomsday, add three numbers

@@ -273,7 +273,8 @@ function explainResult(s) {
 //     ÷12:          a + b + c   (YY = 12a + b, c = b ÷ 4)
 //     Odd + 11:     7 − (odd + 11 count mod 7)
 //     YY + YY ÷ 4:  YY + floor(YY ÷ 4)
-//   All three agree mod 7: 12a + b + 3a + c = 15a + b + c, and 15a = a (mod 7).
+//     Lookup:       the year offset of YY, known by heart (0-6)
+//   All agree mod 7: 12a + b + 3a + c = 15a + b + c, and 15a = a (mod 7).
 //
 //   Month:
 //     Doomsday days: weekday = Y + (D − the month's Doomsday day)
@@ -284,6 +285,7 @@ const YEAR_METHODS = [
   { id: "div12", label: "÷12" },
   { id: "odd11", label: "Odd + 11" },
   { id: "yy4", label: "YY + YY÷4" },
+  { id: "lookup", label: "Lookup" },
 ];
 const MONTH_METHODS = [
   { id: "doomsday", label: "Doomsday days" },
@@ -335,6 +337,7 @@ function odd11Steps(yy) {
 function rawYearPart(yy, yearMethod) {
   if (yearMethod === "odd11") return 7 - odd11Steps(yy).rem; // 1-7
   if (yearMethod === "yy4") return yy + Math.floor(yy / 4); // 0-123
+  if (yearMethod === "lookup") return yearOffset(yy); // 0-6
   const b = yy % 12;
   return Math.floor(yy / 12) + b + Math.floor(b / 4); // 0-21
 }
@@ -362,8 +365,17 @@ function explainYearYY4(s, n = 2) {
       <strong>${s.yearDoomsday} (${DAYS_SUN_FIRST[s.yearDoomsday]})</strong>.</p>`;
 }
 
+function explainYearLookup(s, n = 2) {
+  const off = yearOffset(s.YY);
+  return `<p><strong>${n}. Year, lookup (YY = ${s.YY}):</strong><br>
+    &bull; From memory: the year offset of ${pad2(s.YY)} is <strong>${off}</strong>
+      (the Year Offset drill and the Cheat Sheet have the table).<br>
+    &bull; Year Doomsday: (${s.anchor} + ${off}) mod 7 =
+      <strong>${s.yearDoomsday} (${DAYS_SUN_FIRST[s.yearDoomsday]})</strong>.</p>`;
+}
+
 const yearStepFor = (yearMethod) =>
-  yearMethod === "odd11" ? explainYearOdd11 : yearMethod === "yy4" ? explainYearYY4 : explainYear;
+  ({ odd11: explainYearOdd11, yy4: explainYearYY4, lookup: explainYearLookup })[yearMethod] || explainYear;
 
 function explainMonthCode(year, month, n = 3) {
   const leap = isLeapYear(year);
@@ -418,6 +430,11 @@ function explainYearOffset(yy, methods) {
       &bull; Halve it: ${o.half}.<br>
       &bull; ${step(o.half, o.second)}.<br>
       &bull; ${o.second} mod 7 = ${o.rem}, and 7 &minus; ${o.rem} = ${7 - o.rem}${o.offset === 7 - o.rem ? "" : " (= 0)"}.</p>${result}`;
+  }
+  if (methods.year === "lookup") {
+    const q = Math.floor(yy / 4);
+    return `<p>&bull; Know it by heart: ${pad2(yy)} &rarr; ${off}. The Cheat Sheet has all 100.<br>
+      &bull; To check: ${yy} + ${q} = ${yy + q}, and ${yy + q} mod 7 = ${off}.</p>${result}`;
   }
   if (methods.year === "yy4") {
     const q = Math.floor(yy / 4);
@@ -923,6 +940,7 @@ function createSettingsPanel(parent, hooks) {
     div12: "a + b + c from ÷12",
     odd11: "7 − (odd + 11 count mod 7)",
     yy4: "YY + YY ÷ 4",
+    lookup: "the year offset from memory (0–6)",
   };
   const mod7Note = (mode, methods) =>
     mode === "mod7" ? "Each number is 0–6, like Y, M and D after mod 7."
