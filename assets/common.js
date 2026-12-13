@@ -325,7 +325,11 @@ function isValidHistoryEntry(e) {
     typeof e.time === "number" &&
     Number.isFinite(e.time) &&
     e.time >= 0 &&
-    typeof e.correct === "boolean"
+    typeof e.correct === "boolean" &&
+    // Added later; older entries don't have them.
+    (e.at === undefined || (typeof e.at === "number" && Number.isFinite(e.at))) &&
+    (e.mode === undefined || e.mode === "random" || e.mode === "weak") &&
+    (e.item === undefined || typeof e.item === "string")
   );
 }
 

@@ -14,6 +14,7 @@
 //   answer(q),         // correct answer: weekday 0-6 (Sunday = 0) or a number
 //   explain(q),        // HTML for the explanation panel (key C)
 //   historyEntry(q),   // optional extra fields saved with each answer
+//   itemKey(q),        // optional stable id of the item, e.g. "yy:37"; saved as `item`
 //   usesRange,         // show the Year Range panel (key R)
 //   toolbar,           // extra toolbar items, see createToolbar()
 //   bucketSeconds,     // width of the stats chart's time buckets
@@ -79,6 +80,7 @@ function runDrill(cfg) {
     startTime: 0,
     buffer: "", // typed digits in number mode
     showExplanation: false,
+    mode: "random", // "random" or "weak" (weak-spot practice)
   };
 
   // -------------------------------------------------------------------------
@@ -236,8 +238,11 @@ function runDrill(cfg) {
     stats.add({
       question: cfg.render(state.q),
       ...(cfg.historyEntry ? cfg.historyEntry(state.q) : {}),
+      ...(cfg.itemKey ? { item: cfg.itemKey(state.q) } : {}),
       time: elapsed,
       correct: isCorrect,
+      at: Date.now(),
+      mode: state.mode,
     });
 
     if (document.activeElement) document.activeElement.blur();
