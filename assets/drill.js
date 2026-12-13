@@ -115,6 +115,36 @@ function startDrill(cfg) {
   const session = newAnswerId();
   let answerCount = 0;
 
+  // No repeats: a question asked in the last 2 rounds never comes back, and
+  // one asked 3, 4 or 5 rounds ago is kept only 25%, 50% or 75% of the time
+  // (a repeat would be answered from memory and spoil the timing). Questions
+  // are compared by their text. Starts from the last answers saved, so a
+  // reload doesn't repeat either.
+  const REPEAT_KEEP = [0, 0, 0.25, 0.5, 0.75]; // by rounds ago: 1, 2, 3, 4, 5
+  const recent = stats.history.slice(-REPEAT_KEEP.length).map((e) => e.question).reverse();
+
+  // Draws questions until one passes the repeat rule. A drill with very few
+  // possible questions may never pass; then the one seen longest ago is used.
+  function pickQuestion(draw) {
+    let best = null;
+    let bestAge = -1;
+    for (let i = 0; i < 200; i++) {
+      const q = draw();
+      const ago = recent.indexOf(cfg.render(q)); // 0 = last round, -1 = not recent
+      if (ago === -1 || Math.random() < REPEAT_KEEP[ago]) return q;
+      if (ago > bestAge) {
+        best = q;
+        bestAge = ago;
+      }
+    }
+    return best;
+  }
+
+  function rememberQuestion(q) {
+    recent.unshift(cfg.render(q));
+    recent.length = Math.min(recent.length, REPEAT_KEEP.length);
+  }
+
   // -------------------------------------------------------------------------
   // Answer area
   // -------------------------------------------------------------------------
@@ -186,7 +216,10 @@ function startDrill(cfg) {
     // The bias every question is picked with (and saved with), weak or not.
     const weightOf = weakWeightFn(cfg.storageKey, stats.history, shared);
     state.qMode = state.mode;
-    state.q = state.mode === "weak" ? cfg.weakGenerate(range, weightOf) : cfg.generate(range);
+    state.q = pickQuestion(() =>
+      state.mode === "weak" ? cfg.weakGenerate(range, weightOf) : cfg.generate(range),
+    );
+    rememberQuestion(state.q);
     state.bias = Object.fromEntries(cfg.keys(state.q).map((k) => [k, +weightOf(k).toFixed(2)]));
     state.shownAt = Date.now();
     state.peeked = false;
