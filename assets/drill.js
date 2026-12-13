@@ -8,10 +8,10 @@
 //   storageKey,        // localStorage key for this page's answer history
 //   exportName,        // file name prefix for Export JSON
 //   instructions,      // short line shown above the question
-//   answerType,        // "weekday" (7 buttons), "residue" (buttons 0-6) or "number" (keypad)
+//   answerType,        // "weekday" (Monday-Sunday) or "residue" (0-6)
 //   generate(range),   // returns a new question; range = { start, end }
 //   render(q),         // text shown for the question
-//   answer(q),         // correct answer: weekday 0-6 (Sunday = 0) or a number
+//   answer(q),         // correct answer 0-6 (for weekdays, Sunday = 0)
 //   explain(q, method),// HTML for the explanation panel (key C)
 //   methods,           // true: the panel gets tabs to pick a method (METHODS)
 //   historyEntry(q),   // optional extra fields saved with each answer
@@ -43,7 +43,7 @@ function runDrill(cfg) {
       </div>
       <div data-answers></div>
       <div id="toolbar"></div>
-      <div id="explanation-panel" class="hidden max-w-xl mx-auto bg-coal-900 border border-coal-700 rounded-2xl p-6 text-left space-y-4 shadow-xl text-sm sm:text-base">
+      <div id="explanation-panel" class="hidden max-w-xl mx-auto bg-coal-900 border border-coal-700 rounded-2xl p-6 text-left space-y-4 shadow-2xl text-sm sm:text-base">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h3 class="text-emerald-400 font-semibold tracking-wide uppercase text-xs">How to work it out</h3>
           <div data-methods class="flex gap-1"></div>
@@ -99,7 +99,6 @@ function runDrill(cfg) {
     firstRound: true,
     finished: true,
     startTime: 0,
-    buffer: "", // typed digits in number mode
     showExplanation: false,
     mode: "random", // "random" or "weak" (weak-spot practice), for the next question
     qMode: "random", // mode the current question was picked in
@@ -135,84 +134,35 @@ function runDrill(cfg) {
   const correctBg = "bg-green-500 text-black hover:bg-green-600";
   const correctLightBg = "bg-green-300 text-black hover:bg-green-400";
   const wrongBg = "bg-red-500 text-black hover:bg-red-600";
-  const btnExtra = cfg.answerType === "residue" ? " font-mono text-lg" : "";
-  const setBg = (btn, bg) => (btn.className = `${btnBase}${btnExtra} ${bg}`);
+  // Every page has the same 7 answer buttons: on wide screens one row, the
+  // width of a weekday button. On phones weekdays go 2 per row, digits 4.
+  const width =
+    cfg.answerType === "weekday"
+      ? "w-[calc((100%-0.75rem)/2)] sm:w-[calc((100%-4.5rem)/7)]"
+      : "w-[calc((100%-2.25rem)/4)] sm:w-[calc((100%-4.5rem)/7)]";
+  const setBg = (btn, bg) => (btn.className = `${btnBase} ${width} ${bg}`);
 
-  // Button mode ("weekday" or "residue"): one button per value 0-6.
-  let answerButtons = []; // in screen order
-  let buttonValues = []; // value of each button
-  let numberDisplay = null; // number mode: shows typed digits / feedback
+  // Weekdays: Monday first, values Sunday = 0. Residues: 0 to 6.
+  const residue = cfg.answerType === "residue";
+  const labels = residue ? ["0", "1", "2", "3", "4", "5", "6"] : DAYS_MON_FIRST;
+  const buttonValues = residue ? [0, 1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5, 6, 0];
+
+  answersEl.className = "max-w-4xl mx-auto flex flex-wrap justify-center gap-3";
+  const answerButtons = labels.map((label, i) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = label;
+    setBg(btn, idleBg);
+    btn.onclick = () => {
+      btn.blur(); // so Space/Enter don't press it again
+      if (state.firstRound || state.finished) advance();
+      else submit(buttonValues[i]);
+    };
+    answersEl.appendChild(btn);
+    return btn;
+  });
 
   const buttonFor = (v) => answerButtons[buttonValues.indexOf(v)];
-
-  function buildButtonAnswers() {
-    const residue = cfg.answerType === "residue";
-    // Weekdays: Monday first, values Sunday = 0. Residues: 0 to 6.
-    const labels = residue ? ["0", "1", "2", "3", "4", "5", "6"] : DAYS_MON_FIRST;
-    buttonValues = residue ? [0, 1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5, 6, 0];
-    answersEl.className =
-      "grid grid-cols-2 sm:grid-cols-7 gap-3 justify-center max-w-3xl mx-auto";
-    answerButtons = labels.map((label, i) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.textContent = label;
-      setBg(btn, idleBg);
-      btn.onclick = () => (state.finished ? advance() : submit(buttonValues[i]));
-      answersEl.appendChild(btn);
-      return btn;
-    });
-  }
-
-  function buildNumberAnswers() {
-    answersEl.className = "max-w-xs mx-auto space-y-3";
-    numberDisplay = document.createElement("div");
-    numberDisplay.className =
-      "h-14 flex items-center justify-center gap-3 text-3xl font-mono rounded-xl bg-coal-900 border border-coal-800";
-    answersEl.appendChild(numberDisplay);
-
-    const pad = document.createElement("div");
-    pad.className = "grid grid-cols-3 gap-3";
-    const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "✓"];
-    for (const k of keys) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.textContent = k;
-      setBg(btn, k === "✓" ? "bg-emerald-600 hover:bg-emerald-500 text-black" : idleBg);
-      btn.onclick = () => {
-        btn.blur();
-        if (k === "⌫") backspace();
-        else if (k === "✓") enterKey();
-        else typeDigit(k);
-      };
-      pad.appendChild(btn);
-    }
-    answersEl.appendChild(pad);
-  }
-
-  function showBuffer() {
-    numberDisplay.innerHTML = "";
-    const span = document.createElement("span");
-    span.textContent = state.buffer || "_";
-    span.className = state.buffer ? "text-gray-100" : "text-gray-600";
-    numberDisplay.appendChild(span);
-  }
-
-  function typeDigit(d) {
-    if (state.firstRound) return;
-    if (state.finished) return;
-    if (state.buffer.length >= 4) return;
-    state.buffer += d;
-    showBuffer();
-  }
-
-  function backspace() {
-    if (state.finished) return;
-    state.buffer = state.buffer.slice(0, -1);
-    showBuffer();
-  }
-
-  if (cfg.answerType === "number") buildNumberAnswers();
-  else buildButtonAnswers();
 
   // -------------------------------------------------------------------------
   // Rounds
@@ -225,7 +175,6 @@ function runDrill(cfg) {
       </button>`;
     promptEl.querySelector("button").onclick = startSession;
     timerEl.textContent = "Press Space, Enter, or Click to Start";
-    if (numberDisplay) showBuffer();
   }
 
   function startSession() {
@@ -240,7 +189,6 @@ function runDrill(cfg) {
 
   function newRound() {
     state.finished = false;
-    state.buffer = "";
     setExplanationVisible(false);
 
     state.qMode = state.mode;
@@ -249,7 +197,6 @@ function runDrill(cfg) {
     renderExplanation();
     timerEl.textContent = " ";
 
-    if (numberDisplay) showBuffer();
     answerButtons.forEach((btn) => setBg(btn, idleBg));
 
     state.startTime = performance.now();
@@ -258,30 +205,16 @@ function runDrill(cfg) {
   function submit(value) {
     if (state.finished || state.firstRound) return;
     const elapsed = performance.now() - state.startTime;
-    timerEl.textContent = formatElapsed(elapsed);
+    timerEl.textContent = `${formatElapsed(elapsed)} · Space for next`;
 
     const correctValue = cfg.answer(state.q);
     const isCorrect = value === correctValue;
 
-    if (cfg.answerType === "number") {
-      numberDisplay.innerHTML = "";
-      const given = document.createElement("span");
-      given.textContent = value;
-      given.className = isCorrect ? "text-green-400" : "text-red-400 line-through";
-      numberDisplay.appendChild(given);
-      if (!isCorrect) {
-        const right = document.createElement("span");
-        right.textContent = correctValue;
-        right.className = "text-green-400";
-        numberDisplay.appendChild(right);
-      }
-    } else {
-      const clicked = buttonFor(value);
-      if (isCorrect) setBg(clicked, correctBg);
-      else {
-        setBg(clicked, wrongBg);
-        setBg(buttonFor(correctValue), correctLightBg);
-      }
+    const clicked = buttonFor(value);
+    if (isCorrect) setBg(clicked, correctBg);
+    else {
+      setBg(clicked, wrongBg);
+      setBg(buttonFor(correctValue), correctLightBg);
     }
 
     stats.add({
@@ -297,13 +230,6 @@ function runDrill(cfg) {
 
     if (document.activeElement) document.activeElement.blur();
     state.finished = true;
-  }
-
-  function enterKey() {
-    if (state.firstRound || state.finished) advance();
-    else if (cfg.answerType === "number" && state.buffer) {
-      submit(parseInt(state.buffer, 10));
-    }
   }
 
   // -------------------------------------------------------------------------
@@ -389,16 +315,12 @@ function runDrill(cfg) {
     },
     Enter: (e) => {
       e.preventDefault();
-      enterKey();
+      advance();
     },
-    Backspace: () => cfg.answerType === "number" && backspace(),
     "*": (e) => {
-      if (!/^[0-9]$/.test(e.key)) return;
-      if (cfg.answerType === "number") typeDigit(e.key);
-      else if (!state.firstRound && !state.finished) {
-        const v = digitValue(Number(e.key));
-        if (v !== null) submit(v);
-      }
+      if (!/^[0-9]$/.test(e.key) || state.firstRound || state.finished) return;
+      const v = digitValue(Number(e.key));
+      if (v !== null) submit(v);
     },
   });
 

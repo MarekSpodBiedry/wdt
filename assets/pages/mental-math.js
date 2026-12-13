@@ -1,13 +1,13 @@
-// Mental Math drill: + − × ÷ and mod 7, alone or combined. Answers are
-// whole numbers of 0 or more, typed on the keypad.
+// Mental Math drill: + − × ÷, alone or combined, always finished with mod 7.
+// Answers are 0-6, on the same buttons as the other drills.
 
 const OPS = [
   { id: "add", label: "Addition (+)" },
   { id: "sub", label: "Subtraction (−)" },
   { id: "mul", label: "Multiplication (×)" },
   { id: "div", label: "Division (÷)" },
-  { id: "mod", label: "mod 7" },
-  { id: "sum7", label: "Sum mod 7 (three numbers 0–6)" },
+  { id: "mod", label: "A number mod 7" },
+  { id: "sum7", label: "Three numbers 0–6 added" },
   { id: "combo", label: "Combined (two steps)" },
 ];
 const OPS_KEY = "doomsday_mentalmath_ops";
@@ -25,7 +25,8 @@ let enabledOps = loadOps();
 
 const modStep = (n) => `${n} = ${n - (n % 7)} + ${n % 7}, so ${n} mod 7 = ${n % 7}`;
 
-// Each generator returns { op, text, answer, steps }.
+// Each generator returns { expr, value, steps }: the sum to work out, its
+// value (0 or more) and the steps to it. The question is "(expr) mod 7".
 const GENERATORS = {
   add() {
     const a = randomInt(10, 99);
@@ -35,7 +36,7 @@ const GENERATORS = {
       tens && b % 10
         ? [`${a} + ${tens} = ${a + tens}`, `${a + tens} + ${b % 10} = ${a + b}`]
         : [`${a} + ${b} = ${a + b}`];
-    return { text: `${a} + ${b}`, answer: a + b, steps };
+    return { expr: `${a} + ${b}`, value: a + b, steps };
   },
   sub() {
     const a = randomInt(20, 99);
@@ -45,7 +46,7 @@ const GENERATORS = {
       tens && b % 10
         ? [`${a} − ${tens} = ${a - tens}`, `${a - tens} − ${b % 10} = ${a - b}`]
         : [`${a} − ${b} = ${a - b}`];
-    return { text: `${a} − ${b}`, answer: a - b, steps };
+    return { expr: `${a} − ${b}`, value: a - b, steps };
   },
   mul() {
     const a = randomInt(2, 12);
@@ -54,50 +55,40 @@ const GENERATORS = {
       a > 10
         ? [`${a} × ${b} = 10 × ${b} + ${a - 10} × ${b}`, `${10 * b} + ${(a - 10) * b} = ${a * b}`]
         : [`${a} × ${b} = ${a * b}`];
-    return { text: `${a} × ${b}`, answer: a * b, steps };
+    return { expr: `${a} × ${b}`, value: a * b, steps };
   },
   div() {
     const b = randomInt(2, 12);
     const q = randomInt(2, 12);
-    return { text: `${b * q} ÷ ${b}`, answer: q, steps: [`${b} × ${q} = ${b * q}`] };
+    return { expr: `${b * q} ÷ ${b}`, value: q, steps: [`${b} × ${q} = ${b * q}`] };
   },
   mod() {
     const a = randomInt(10, 99);
-    return { text: `${a} mod 7`, answer: a % 7, steps: [modStep(a)] };
+    return { expr: String(a), value: a, steps: [] };
   },
   sum7() {
     const [x, y, z] = [randomInt(0, 6), randomInt(0, 6), randomInt(0, 6)];
-    const sum = x + y + z;
-    return {
-      text: `(${x} + ${y} + ${z}) mod 7`,
-      answer: sum % 7,
-      steps: [`${x} + ${y} + ${z} = ${sum}`, modStep(sum)],
-    };
+    return { expr: `${x} + ${y} + ${z}`, value: x + y + z, steps: [`${x} + ${y} + ${z} = ${x + y + z}`] };
   },
   combo() {
-    const form = randomInt(1, 5);
+    const form = randomInt(1, 4);
     if (form === 1) {
       const a = randomInt(2, 20), b = randomInt(2, 20), c = randomInt(2, 9);
-      return { text: `(${a} + ${b}) × ${c}`, answer: (a + b) * c,
+      return { expr: `(${a} + ${b}) × ${c}`, value: (a + b) * c,
         steps: [`${a} + ${b} = ${a + b}`, `${a + b} × ${c} = ${(a + b) * c}`] };
     }
     if (form === 2) {
-      const a = randomInt(10, 60), b = randomInt(10, 60);
-      return { text: `(${a} + ${b}) mod 7`, answer: (a + b) % 7,
-        steps: [`${a} + ${b} = ${a + b}`, modStep(a + b)] };
-    }
-    if (form === 3) {
       const a = randomInt(2, 12), b = randomInt(2, 12), c = randomInt(2, 50);
-      return { text: `${a} × ${b} + ${c}`, answer: a * b + c,
+      return { expr: `${a} × ${b} + ${c}`, value: a * b + c,
         steps: [`${a} × ${b} = ${a * b}`, `${a * b} + ${c} = ${a * b + c}`] };
     }
-    if (form === 4) {
-      const a = randomInt(2, 12), b = randomInt(2, 12);
-      return { text: `(${a} × ${b}) mod 7`, answer: (a * b) % 7,
-        steps: [`${a} × ${b} = ${a * b}`, modStep(a * b)] };
+    if (form === 3) {
+      const a = randomInt(2, 12), b = randomInt(2, 12), c = randomInt(2, a * b);
+      return { expr: `${a} × ${b} − ${c}`, value: a * b - c,
+        steps: [`${a} × ${b} = ${a * b}`, `${a * b} − ${c} = ${a * b - c}`] };
     }
     const a = randomInt(10, 60), b = randomInt(10, 60), c = randomInt(2, a + b);
-    return { text: `${a} + ${b} − ${c}`, answer: a + b - c,
+    return { expr: `${a} + ${b} − ${c}`, value: a + b - c,
       steps: [`${a} + ${b} = ${a + b}`, `${a + b} − ${c} = ${a + b - c}`] };
   },
 };
@@ -105,12 +96,18 @@ const GENERATORS = {
 runDrill({
   storageKey: "doomsday_drill_mentalmath",
   exportName: "doomsday_mental_math",
-  instructions: "Work it out in your head",
-  answerType: "number",
+  instructions: "Work it out, then mod 7",
+  answerType: "residue",
   bucketSeconds: 2,
   generate() {
     const op = enabledOps[randomInt(0, enabledOps.length - 1)];
-    return { op, ...GENERATORS[op]() };
+    const { expr, value, steps } = GENERATORS[op]();
+    return {
+      op,
+      text: op === "mod" ? `${expr} mod 7` : `(${expr}) mod 7`,
+      answer: value % 7,
+      steps: [...steps, modStep(value)],
+    };
   },
   render: (q) => q.text,
   answer: (q) => q.answer,
