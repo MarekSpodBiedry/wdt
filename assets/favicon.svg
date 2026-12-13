@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- Emerald calendar, transparent background. -->
+  <rect x="3.25" y="6.25" width="25.5" height="22.5" rx="4" fill="none" stroke="#10b981" stroke-width="2.5"/>
+  <path d="M3.25 10.25a4 4 0 0 1 4-4h17.5a4 4 0 0 1 4 4v3h-25.5z" fill="#10b981"/>
+  <rect x="8.5" y="2.5" width="3" height="6.5" rx="1.5" fill="#059669"/>
+  <rect x="20.5" y="2.5" width="3" height="6.5" rx="1.5" fill="#059669"/>
+  <g fill="#10b981">
+    <rect x="7.5" y="16.5" width="4" height="3.5" rx="1"/>
+    <rect x="14" y="16.5" width="4" height="3.5" rx="1"/>
+    <rect x="7.5" y="22" width="4" height="3.5" rx="1"/>
+    <rect x="14" y="22" width="4" height="3.5" rx="1"/>
+    <rect x="20.5" y="22" width="4" height="3.5" rx="1"/>
+  </g>
+  <rect x="20.5" y="16.5" width="4" height="3.5" rx="1" fill="#6ee7b7"/>
+</svg>
