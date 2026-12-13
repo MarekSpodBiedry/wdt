@@ -484,6 +484,15 @@ function formatDate(date, cfg = loadFormatConfig()) {
   return date.toLocaleDateString(cfg.locale, options);
 }
 
+// A month and year in the saved format, e.g. "March 2026" or "03.2026".
+function formatMonthYear(year, month /* 1-12 */, cfg = loadFormatConfig()) {
+  return makeDate(year, month - 1, 1).toLocaleDateString(cfg.locale, {
+    month: cfg.options.month,
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Answer history
 // ---------------------------------------------------------------------------
@@ -689,58 +698,205 @@ function createPanel(parent, id, title, { wide = false, onOpen } = {}) {
   return panel.lastElementChild;
 }
 
-// Year range panel. Calls onApply(range) after saving a valid range.
-function createRangePanel(parent, onApply) {
-  const id = "range-panel";
-  const inputCls =
-    "w-full bg-coal-950 border border-coal-800 rounded-xl px-3 py-2 text-gray-200 focus:outline-none focus:border-emerald-500";
-  const body = createPanel(parent, id, "Year Range", {
-    onOpen() {
-      const r = loadYearRange();
-      body.querySelector("#range-start").value = r.start;
-      body.querySelector("#range-end").value = r.end;
-      body.querySelector("#range-error").classList.add("hidden");
-    },
-  });
-  body.className = "space-y-4";
-  body.innerHTML = `
-    <div class="grid grid-cols-2 gap-4 text-sm">
-      <label class="space-y-1 block">
-        <span class="text-xs text-gray-500 uppercase block">Start Year</span>
-        <input id="range-start" type="number" min="${MIN_YEAR}" max="${MAX_YEAR}" class="${inputCls}" />
-      </label>
-      <label class="space-y-1 block">
-        <span class="text-xs text-gray-500 uppercase block">End Year</span>
-        <input id="range-end" type="number" min="${MIN_YEAR}" max="${MAX_YEAR}" class="${inputCls}" />
-      </label>
-    </div>
-    <p id="range-error" class="hidden text-xs text-red-400"></p>
-    <button type="button" class="w-full py-2.5 bg-emerald-500 hover:bg-emerald-600 font-bold text-black rounded-xl text-sm transition">Apply</button>`;
+// ---------------------------------------------------------------------------
+// Settings: one panel, the same on every drill page. Every setting is saved
+// and shared by all pages; each section says which drills it changes.
+// ---------------------------------------------------------------------------
 
-  const apply = () => {
-    const s = parseInt(body.querySelector("#range-start").value, 10);
-    const e = parseInt(body.querySelector("#range-end").value, 10);
+const LOCALES = [
+  ["en-GB", "English (Great Britain)"], ["en-US", "English (United States)"],
+  ["pl-PL", "Polish (Poland)"], ["de-DE", "German (Germany)"], ["fr-FR", "French (France)"],
+  ["es-ES", "Spanish (Spain)"], ["it-IT", "Italian (Italy)"], ["pt-BR", "Portuguese (Brazil)"],
+  ["ru-RU", "Russian (Russia)"], ["ja-JP", "Japanese (Japan)"], ["zh-CN", "Chinese (China)"],
+  ["ko-KR", "Korean (South Korea)"], ["ar-SA", "Arabic (Saudi Arabia)"], ["hi-IN", "Hindi (India)"],
+  ["nl-NL", "Dutch (Netherlands)"], ["sv-SE", "Swedish (Sweden)"], ["fi-FI", "Finnish (Finland)"],
+  ["no-NO", "Norwegian (Norway)"], ["da-DK", "Danish (Denmark)"], ["tr-TR", "Turkish (Turkey)"],
+  ["uk-UA", "Ukrainian (Ukraine)"], ["cs-CZ", "Czech (Czech Republic)"], ["hu-HU", "Hungarian (Hungary)"],
+  ["ro-RO", "Romanian (Romania)"], ["el-GR", "Greek (Greece)"], ["he-IL", "Hebrew (Israel)"],
+  ["th-TH", "Thai (Thailand)"], ["id-ID", "Indonesian (Indonesia)"], ["vi-VN", "Vietnamese (Vietnam)"],
+];
+
+// Mental Math question types. At least one stays on.
+const OPS = [
+  { id: "add", label: "Addition (+)" },
+  { id: "sub", label: "Subtraction (−)" },
+  { id: "mul", label: "Multiplication (×)" },
+  { id: "div", label: "Division (÷)" },
+  { id: "mod", label: "A number mod 7" },
+  { id: "sum7", label: "Three numbers 0–6 added" },
+  { id: "combo", label: "Combined (two steps)" },
+];
+const OPS_KEY = "doomsday_mentalmath_ops";
+
+function loadOps() {
+  try {
+    const ids = JSON.parse(localStorage.getItem(OPS_KEY));
+    const valid = Array.isArray(ids) ? ids.filter((id) => OPS.some((o) => o.id === id)) : [];
+    if (valid.length) return valid;
+  } catch (_) {}
+  return OPS.map((o) => o.id);
+}
+
+function saveOps(ids) {
+  localStorage.setItem(OPS_KEY, JSON.stringify(ids));
+}
+
+// Years in the range, as the parts the year-based drills ask about.
+function centuriesInRange(range) {
+  const out = [];
+  for (let c = range.start - mod(range.start, 100); c <= range.end; c += 100) out.push(c);
+  return out;
+}
+
+function yysInRange(range) {
+  const out = [];
+  for (let yy = 0; yy < 100; yy++) if (range.start + mod(yy - range.start, 100) <= range.end) out.push(yy);
+  return out;
+}
+
+// `hooks` lets the page react: onRange(range), onFormat(), onMethod(id),
+// and the weak-spot toggles { isWeak(), setWeak(on), isShared(), setShared(on) }.
+function createSettingsPanel(parent, hooks) {
+  const id = "settings-panel";
+  const inputCls =
+    "w-full bg-coal-950 border border-coal-800 rounded-xl px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-emerald-500";
+  const section = (title, usedBy, inner) => `
+    <section class="space-y-3 pt-4 first:pt-0 border-t border-coal-800 first:border-t-0">
+      <div>
+        <h3 class="text-sm font-semibold text-gray-200">${title}</h3>
+        <p class="text-xs text-gray-500">${usedBy}</p>
+      </div>
+      ${inner}
+    </section>`;
+  const check = (name, value, label) => `
+    <label class="flex items-center gap-3 cursor-pointer text-sm">
+      <input type="checkbox" data-${name} value="${value}" class="accent-emerald-500 w-4 h-4" />
+      <span class="text-gray-300">${label}</span></label>`;
+
+  const body = createPanel(parent, id, "Settings", { wide: true, onOpen: () => fill() });
+  body.className = "space-y-4";
+  body.innerHTML =
+    section("Year range", "Full Date, Century Anchor, Year Offset, Year Doomsday and Month's 0th Day ask only about years in this range.", `
+      <div class="grid grid-cols-2 gap-4">
+        <label class="space-y-1 block"><span class="text-xs text-gray-500 block">Start year</span>
+          <input data-range-start type="number" min="${MIN_YEAR}" max="${MAX_YEAR}" class="${inputCls}" /></label>
+        <label class="space-y-1 block"><span class="text-xs text-gray-500 block">End year</span>
+          <input data-range-end type="number" min="${MIN_YEAR}" max="${MAX_YEAR}" class="${inputCls}" /></label>
+      </div>
+      <p data-range-error class="hidden text-xs text-red-400"></p>
+      <button type="button" data-range-apply class="w-full py-2 bg-emerald-500 hover:bg-emerald-600 font-bold text-black rounded-xl text-sm transition">Apply range</button>`) +
+    section("Date format", "How Full Date and Month's 0th Day show their dates.", `
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <label class="space-y-1 block"><span class="text-xs text-gray-500 block">Language and region</span>
+          <select data-fmt-locale class="${inputCls}">${LOCALES.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></label>
+        <label class="space-y-1 block"><span class="text-xs text-gray-500 block">Day</span>
+          <select data-fmt-day class="${inputCls}"><option value="2-digit">2 digits (01–31)</option><option value="numeric">Number (1–31)</option></select></label>
+        <label class="space-y-1 block"><span class="text-xs text-gray-500 block">Month</span>
+          <select data-fmt-month class="${inputCls}"><option value="long">Name (January)</option><option value="short">Short name (Jan)</option><option value="2-digit">2 digits (01–12)</option><option value="numeric">Number (1–12)</option></select></label>
+      </div>
+      <p class="text-xs text-gray-500">Calendar: proleptic Gregorian. Julian and historical calendars are coming later.</p>`) +
+    section("Calculation method", "Which method the Calculation panel (C) shows first.", `<div data-methods class="flex flex-wrap gap-2"></div>`) +
+    section("Weak spots", "Weak spots is saved per page. Shared bias is one setting for all drills.", `
+      <div class="space-y-2">${check("weak", "1", "Weak spots on this page (W)")}${check("shared", "1", "Shared bias: average every drill's bias (B)")}</div>`) +
+    section("Mental Math question types", "Which questions Mental Math asks. At least one stays on.", `
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${OPS.map((o) => check("op", o.id, o.label)).join("")}</div>`);
+
+  const $ = (sel) => body.querySelector(sel);
+
+  // Year range.
+  const applyRange = () => {
+    const s = parseInt($("[data-range-start]").value, 10);
+    const e = parseInt($("[data-range-end]").value, 10);
     const err = rangeError(s, e);
-    const errEl = body.querySelector("#range-error");
-    if (err) {
-      errEl.textContent = err;
-      errEl.classList.remove("hidden");
-      return;
-    }
+    $("[data-range-error]").textContent = err;
+    $("[data-range-error]").classList.toggle("hidden", !err);
+    if (err) return;
     const range = { start: s, end: e };
     saveYearRange(range);
-    Panels.hide(id);
-    onApply(range);
+    hooks.onRange(range);
   };
-  body.querySelector("button").onclick = apply;
-  body.querySelectorAll("input").forEach((input) =>
+  $("[data-range-apply]").onclick = applyRange;
+  body.querySelectorAll("[data-range-start], [data-range-end]").forEach((input) =>
     input.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter") {
         ev.preventDefault();
-        apply();
+        applyRange();
       }
     }),
   );
+
+  // Date format: applies at once.
+  for (const sel of ["[data-fmt-locale]", "[data-fmt-day]", "[data-fmt-month]"]) {
+    $(sel).onchange = () => {
+      saveFormatConfig({
+        locale: $("[data-fmt-locale]").value,
+        options: { day: $("[data-fmt-day]").value, month: $("[data-fmt-month]").value },
+      });
+      hooks.onFormat();
+    };
+  }
+
+  // Method.
+  const methodsEl = $("[data-methods]");
+  const methodButtons = METHODS.map((m) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = m.label;
+    b.onclick = () => {
+      saveMethod(m.id);
+      hooks.onMethod(m.id);
+      fill();
+    };
+    methodsEl.appendChild(b);
+    return b;
+  });
+
+  // Weak spots and Mental Math types.
+  $("[data-weak]").onchange = (ev) => hooks.setWeak(ev.target.checked);
+  $("[data-shared]").onchange = (ev) => hooks.setShared(ev.target.checked);
+  const opBoxes = [...body.querySelectorAll("[data-op]")];
+  opBoxes.forEach((box) => {
+    box.onchange = () => {
+      const picked = opBoxes.filter((b) => b.checked).map((b) => b.value);
+      if (!picked.length) {
+        box.checked = true;
+        return;
+      }
+      saveOps(picked);
+    };
+  });
+
+  // Show the saved values (on open, and after changes made elsewhere).
+  function fill() {
+    const r = loadYearRange();
+    $("[data-range-start]").value = r.start;
+    $("[data-range-end]").value = r.end;
+    $("[data-range-error]").classList.add("hidden");
+    const f = loadFormatConfig();
+    $("[data-fmt-locale]").value = f.locale;
+    $("[data-fmt-day]").value = f.options.day;
+    $("[data-fmt-month]").value = f.options.month;
+    const method = loadMethod();
+    METHODS.forEach((m, i) => {
+      methodButtons[i].className =
+        "px-3 py-1.5 rounded-lg text-xs font-medium transition " +
+        (m.id === method ? "bg-emerald-500 text-black" : "bg-coal-800 text-gray-400 hover:text-gray-200");
+    });
+    $("[data-weak]").checked = hooks.isWeak();
+    $("[data-shared]").checked = hooks.isShared();
+    const ops = loadOps();
+    opBoxes.forEach((b) => (b.checked = ops.includes(b.value)));
+  }
+  fill();
+  return { refresh: fill };
+}
+
+// The tutorial (TUTORIAL_HTML, from assets/tutorial.js) in a panel.
+function createTutorialPanel(parent) {
+  const body = createPanel(parent, "tutorial-panel", "The Doomsday Method", { wide: true });
+  body.className =
+    "max-h-[60vh] overflow-y-auto pr-2 custom-scroll space-y-6 text-sm text-gray-400 leading-relaxed";
+  body.innerHTML = typeof TUTORIAL_HTML === "string" ? TUTORIAL_HTML : "";
 }
 
 // ---------------------------------------------------------------------------

@@ -1,27 +1,7 @@
 // Mental Math drill: + − × ÷, alone or combined, always finished with mod 7.
 // Answers are 0-6, on the same buttons as the other drills.
 
-const OPS = [
-  { id: "add", label: "Addition (+)" },
-  { id: "sub", label: "Subtraction (−)" },
-  { id: "mul", label: "Multiplication (×)" },
-  { id: "div", label: "Division (÷)" },
-  { id: "mod", label: "A number mod 7" },
-  { id: "sum7", label: "Three numbers 0–6 added" },
-  { id: "combo", label: "Combined (two steps)" },
-];
-const OPS_KEY = "doomsday_mentalmath_ops";
-
-function loadOps() {
-  try {
-    const ids = JSON.parse(localStorage.getItem(OPS_KEY));
-    const valid = Array.isArray(ids) ? ids.filter((id) => OPS.some((o) => o.id === id)) : [];
-    if (valid.length) return valid;
-  } catch (_) {}
-  return OPS.map((o) => o.id);
-}
-
-let enabledOps = loadOps();
+// Question types (OPS) are picked in Settings; see loadOps() in common.js.
 
 const modStep = (n) => `${n} = ${n - (n % 7)} + ${n % 7}, so ${n} mod 7 = ${n % 7}`;
 
@@ -109,9 +89,11 @@ runDrill({
   instructions: "Work it out, then mod 7",
   answerType: "residue",
   bucketSeconds: 2,
-  generate: () => makeQuestion(enabledOps[randomInt(0, enabledOps.length - 1)]),
-  weakGenerate: (range, weightOf) =>
-    makeQuestion(weightedPick(enabledOps, (op) => weightOf(`op:${op}`))),
+  generate() {
+    const ops = loadOps();
+    return makeQuestion(ops[randomInt(0, ops.length - 1)]);
+  },
+  weakGenerate: (range, weightOf) => makeQuestion(weightedPick(loadOps(), (op) => weightOf(`op:${op}`))),
   render: (q) => q.text,
   answer: (q) => q.answer,
   keys: (q) => [`op:${q.op}`],
@@ -119,34 +101,4 @@ runDrill({
     `<p>${q.steps.map((s) => `&bull; ${s}.`).join("<br>")}</p>
      <p class="pt-2 border-t border-coal-800 text-base text-gray-300">
      <strong>Answer: ${q.answer}</strong>.</p>`,
-  toolbar: [
-    {
-      key: "o",
-      label: "Question Types",
-      run: () => Panels.toggle("ops-panel"),
-      isActive: () => Panels.isOpen("ops-panel"),
-    },
-  ],
-});
-
-// Question types panel. At least one type stays on.
-const opsBody = createPanel(document.getElementById("panels"), "ops-panel", "Question Types");
-opsBody.className = "space-y-2 text-sm";
-opsBody.innerHTML = OPS.map(
-  (o) => `<label class="flex items-center gap-3 cursor-pointer">
-    <input type="checkbox" value="${o.id}" class="accent-emerald-500 w-4 h-4" />
-    <span class="text-gray-300">${o.label}</span></label>`,
-).join("") + `<p class="text-xs text-gray-500 pt-2">Changes apply from the next question.</p>`;
-const boxes = [...opsBody.querySelectorAll("input")];
-boxes.forEach((box) => {
-  box.checked = enabledOps.includes(box.value);
-  box.onchange = () => {
-    const picked = boxes.filter((b) => b.checked).map((b) => b.value);
-    if (!picked.length) {
-      box.checked = true; // keep at least one type
-      return;
-    }
-    enabledOps = picked;
-    localStorage.setItem(OPS_KEY, JSON.stringify(enabledOps));
-  };
 });

@@ -2,7 +2,8 @@
 // Depends on assets/common.js.
 //
 // The page's <body> needs <nav id="nav"></nav> and <main id="app"></main>.
-// Extra panels written in the page's HTML go in <div id="page-panels">.
+// Every drill gets the same toolbar: Calculation, Tutorial, Weak spots,
+// Shared bias, Settings, Stats & Data.
 //
 // runDrill({
 //   storageKey,        // localStorage key for this page's answer history
@@ -17,12 +18,10 @@
 //   historyEntry(q),   // optional extra fields saved with each answer
 //   keys(q),           // the question's parts, e.g. ["c:2000", "yy:26"]; saved as `keys`
 //   weakGenerate(range, weightOf), // picks a question by the parts' weak-spot bias
-//   usesRange,         // show the Year Range panel (key R)
-//   toolbar,           // extra toolbar items, see createToolbar()
 //   bucketSeconds,     // width of the stats chart's time buckets
 // })
 //
-// Returns { newRound, rerender }.
+// Returns { newRound }.
 
 function runDrill(cfg) {
   const app = document.getElementById("app");
@@ -62,13 +61,6 @@ function runDrill(cfg) {
   $("[data-instructions]").textContent = cfg.instructions || "";
   renderNav();
 
-  // Page-specific panels from the HTML.
-  const pagePanels = document.getElementById("page-panels");
-  if (pagePanels) {
-    [...pagePanels.children].forEach((el) => panelsEl.appendChild(el));
-    pagePanels.remove();
-  }
-
   const stats = createStatsPanel(panelsEl, cfg.storageKey, {
     exportName: cfg.exportName,
     bucketSeconds: cfg.bucketSeconds,
@@ -84,12 +76,6 @@ function runDrill(cfg) {
   stats.onChange = showLiveAverages; // after import or delete
 
   let range = loadYearRange();
-  if (cfg.usesRange) {
-    createRangePanel(panelsEl, (r) => {
-      range = r;
-      if (!state.firstRound) newRound();
-    });
-  }
 
   const state = {
     q: null,
@@ -114,7 +100,7 @@ function runDrill(cfg) {
     localStorage.setItem(weakKey, mode === "weak" ? "1" : "0");
     showWeakBadge();
   }
-  function setShared(on) {
+  function applyShared(on) {
     shared = on;
     saveSharedWeak(on);
     showWeakBadge();
@@ -256,6 +242,7 @@ function runDrill(cfg) {
           saveMethod(method);
           btn.blur();
           renderExplanation();
+          settings.refresh();
         };
         methodsEl.appendChild(btn);
         return btn;
@@ -288,6 +275,32 @@ function runDrill(cfg) {
     isActive: () => Panels.isOpen(id),
   });
 
+  // Tutorial and Settings: the same panels on every drill.
+  createTutorialPanel(panelsEl);
+  const settings = createSettingsPanel(panelsEl, {
+    onRange(r) {
+      range = r;
+      if (!state.firstRound) newRound();
+    },
+    onFormat() {
+      if (state.q && !state.firstRound) promptEl.textContent = cfg.render(state.q);
+    },
+    onMethod(id) {
+      method = id;
+      renderExplanation();
+    },
+    isWeak: () => state.mode === "weak",
+    setWeak(on) {
+      setMode(on ? "weak" : "random");
+      refreshToolbar();
+    },
+    isShared: () => shared,
+    setShared(on) {
+      applyShared(on);
+      refreshToolbar();
+    },
+  });
+
   refreshToolbar = createToolbar("toolbar", [
     {
       key: "c",
@@ -295,21 +308,27 @@ function runDrill(cfg) {
       run: () => setExplanationVisible(!state.showExplanation),
       isActive: () => state.showExplanation,
     },
-    ...(cfg.toolbar || []),
+    panelItem("t", "Tutorial", "tutorial-panel"),
     {
       key: "w",
       label: "Weak spots",
-      run: () => setMode(state.mode === "weak" ? "random" : "weak"),
+      run: () => {
+        setMode(state.mode === "weak" ? "random" : "weak");
+        settings.refresh();
+      },
       isActive: () => state.mode === "weak",
     },
     {
       key: "b",
       label: "Shared bias",
-      run: () => setShared(!shared),
+      run: () => {
+        applyShared(!shared);
+        settings.refresh();
+      },
       isActive: () => shared,
     },
+    panelItem("o", "Settings", "settings-panel"),
     panelItem("s", "Stats & Data", "stats-panel"),
-    ...(cfg.usesRange ? [panelItem("r", "Year Range", "range-panel")] : []),
   ]);
 
   // Weekdays: 1 = Monday ... 7 or 0 = Sunday. Residues: the digit itself.
@@ -334,12 +353,7 @@ function runDrill(cfg) {
 
   showStartScreen();
 
-  return {
-    newRound,
-    rerender() {
-      if (state.q && !state.firstRound) promptEl.textContent = cfg.render(state.q);
-    },
-  };
+  return { newRound };
 }
 
 function formatElapsed(ms) {

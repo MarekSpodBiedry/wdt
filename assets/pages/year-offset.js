@@ -7,11 +7,13 @@ runDrill({
   answerType: "residue",
   bucketSeconds: 1,
   methods: true,
-  generate: () => randomInt(0, 99),
+  generate(range) {
+    const yys = yysInRange(range);
+    return yys[randomInt(0, yys.length - 1)];
+  },
   render: (yy) => pad2(yy),
   answer: (yy) => yearOffset(yy),
   keys: (yy) => [`yy:${pad2(yy)}`],
-  weakGenerate: (range, weightOf) =>
-    weightedPick(Array.from({ length: 100 }, (_, yy) => yy), (yy) => weightOf(`yy:${pad2(yy)}`)),
+  weakGenerate: (range, weightOf) => weightedPick(yysInRange(range), (yy) => weightOf(`yy:${pad2(yy)}`)),
   explain: (yy, method) => explainYearOffset(yy, method),
 });

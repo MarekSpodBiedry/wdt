@@ -5,7 +5,6 @@ runDrill({
   exportName: "doomsday_year",
   instructions: "What is this year's Doomsday?",
   answerType: "weekday",
-  usesRange: true,
   generate: (range) => randomInt(range.start, range.end),
   keys: (year) => yearKeys(year),
   weakGenerate: (range, weightOf) => weakYear(range, weightOf),

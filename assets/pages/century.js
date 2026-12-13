@@ -1,7 +1,4 @@
-// Century drill: name the anchor weekday of a century.
-
-const CENTURY_MIN = 1500;
-const CENTURY_MAX = 2900;
+// Century drill: name the anchor weekday of a century in the year range.
 
 runDrill({
   storageKey: "doomsday_drill_century",
@@ -9,15 +6,14 @@ runDrill({
   instructions: "What is this century's anchor day?",
   answerType: "weekday",
   bucketSeconds: 1,
-  generate: () => randomInt(CENTURY_MIN / 100, CENTURY_MAX / 100) * 100,
+  generate(range) {
+    const centuries = centuriesInRange(range);
+    return centuries[randomInt(0, centuries.length - 1)];
+  },
   render: (century) => `${century}s`,
   answer: (century) => centuryAnchor(century),
   keys: (century) => [`c:${century}`],
-  weakGenerate: (range, weightOf) =>
-    weightedPick(
-      Array.from({ length: (CENTURY_MAX - CENTURY_MIN) / 100 + 1 }, (_, i) => CENTURY_MIN + i * 100),
-      (c) => weightOf(`c:${c}`),
-    ),
+  weakGenerate: (range, weightOf) => weightedPick(centuriesInRange(range), (c) => weightOf(`c:${c}`)),
   explain(century) {
     const s = doomsdaySteps(makeDate(century, 0, 1));
     return (
