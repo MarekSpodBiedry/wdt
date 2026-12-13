@@ -40,11 +40,7 @@ const PAGES = [
   { href: "index.html", label: "Trainer" },
   { href: "century.html", label: "Century" },
   { href: "year.html", label: "Year" },
-  { href: "month.html", label: "Month" },
-  { href: "days.html", label: "Days" },
 ];
-
-const DOOMSDAY_ANCHOR_DAYS = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 28, 29];
 
 // ---------------------------------------------------------------------------
 // Dates
@@ -252,28 +248,6 @@ function explainMonth(s, n = 3) {
     &bull; ${monthAnchorRule(s.year, s.month)}<br>
     &bull; In ${monthName(s.month - 1)} ${s.year}, Doomsday falls on the <strong>${ordinal(s.monthAnchor)}</strong>.<br>
     &bull; Distance: ${s.day} &minus; ${s.monthAnchor} = <strong>${s.dayDiff}</strong> days.</p>`;
-}
-
-// Weekday of `targetDay`, given that `anchorDay` falls on weekday `anchorWd`.
-function explainDistance(anchorDay, anchorWd, targetDay) {
-  const diff = targetDay - anchorDay;
-  let nearest = anchorDay + 7 * Math.round(diff / 7);
-  if (nearest < 1) nearest += 7; // stay inside the month
-  if (nearest > 31) nearest -= 7;
-  const offset = targetDay - nearest;
-  const result = mod(anchorWd + diff, 7);
-  const step =
-    nearest === anchorDay
-      ? ""
-      : `&bull; Jump by weeks: the ${ordinal(nearest)} is also a ${DAYS_SUN_FIRST[anchorWd]}.<br>`;
-  const move =
-    offset === 0
-      ? `&bull; That's the target day itself.`
-      : `&bull; The ${ordinal(targetDay)} is ${Math.abs(offset)} day${Math.abs(offset) === 1 ? "" : "s"} ${offset > 0 ? "later" : "earlier"}.`;
-  return `<p>${step}${move}</p>
-    <p class="pt-2 border-t border-coal-800 text-base text-gray-300">
-      <strong>Result:</strong> (${anchorWd} + ${diff}) mod 7 =
-      <strong>${result} (${DAYS_SUN_FIRST[result]})</strong>.</p>`;
 }
 
 function explainResult(s) {
