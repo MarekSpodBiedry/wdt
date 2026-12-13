@@ -5,6 +5,36 @@ let formatConfig = loadFormatConfig();
 Panels.register("tutorial-panel");
 Panels.register("format-panel");
 
+// Item keys from a saved answer's ISO date, so they work on old answers too.
+const entryYear = (e) => new Date(e.date).getUTCFullYear();
+const yyKeyOf = (e) => e.date && `yy:${pad2(mod(entryYear(e), 100))}`;
+const monthKeyOf = (e) =>
+  e.date && monthItemKey(new Date(e.date).getUTCMonth() + 1, isLeapYear(entryYear(e)));
+const centuryKeyOf = (e) => e.date && `c:${entryYear(e) - mod(entryYear(e), 100)}`;
+
+// Weak spots: pick YY by its weight, then the month by its weight, then a
+// year with that YY (and leap status, for Jan/Feb) and a day that fit the range.
+function weakDate(range, history) {
+  const firstYear = (yy) => range.start + mod(yy - range.start, 100);
+  const yys = [];
+  for (let yy = 0; yy < 100; yy++) if (firstYear(yy) <= range.end) yys.push(yy);
+  const yyWeight = makeWeightFn(history, yyKeyOf);
+  const yy = weightedPick(yys, (v) => yyWeight(`yy:${pad2(v)}`));
+
+  const years = [];
+  for (let y = firstYear(yy); y <= range.end; y += 100) years.push(y);
+  const months = MONTH_ITEMS.filter(
+    (m) => m.month > 2 || years.some((y) => isLeapYear(y) === m.leap),
+  );
+  const monthWeight = makeWeightFn(history, monthKeyOf);
+  const m = weightedPick(months, (item) => monthWeight(monthItemKey(item.month, item.leap)));
+
+  const fitting = m.month > 2 ? years : years.filter((y) => isLeapYear(y) === m.leap);
+  const year = fitting[randomInt(0, fitting.length - 1)];
+  const daysInMonth = makeDate(year, m.month, 0).getUTCDate();
+  return makeDate(year, m.month - 1, randomInt(1, daysInMonth));
+}
+
 const drill = runDrill({
   storageKey: STORAGE_KEYS.history,
   exportName: "doomsday_stats",
@@ -17,29 +47,12 @@ const drill = runDrill({
   historyEntry: (date) => ({ date: date.toISOString() }),
   methods: true,
   explain: (date, method) => explainDate(date, method),
-  // Breakdown from the saved ISO date, so it works on old answers too.
   statsGroups: [
-    {
-      label: "Year (YY)",
-      keyOf: (e) => e.date && `yy:${pad2(mod(new Date(e.date).getUTCFullYear(), 100))}`,
-    },
-    {
-      label: "Month",
-      keyOf(e) {
-        if (!e.date) return null;
-        const d = new Date(e.date);
-        return monthItemKey(d.getUTCMonth() + 1, isLeapYear(d.getUTCFullYear()));
-      },
-    },
-    {
-      label: "Century",
-      keyOf(e) {
-        if (!e.date) return null;
-        const y = new Date(e.date).getUTCFullYear();
-        return `c:${y - mod(y, 100)}`;
-      },
-    },
+    { label: "Year (YY)", keyOf: yyKeyOf },
+    { label: "Month", keyOf: monthKeyOf },
+    { label: "Century", keyOf: centuryKeyOf },
   ],
+  weakGenerate: weakDate,
   toolbar: [
     {
       key: "t",

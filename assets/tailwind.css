@@ -867,6 +867,10 @@ video {
   border-radius: 1rem;
 }
 
+.rounded-full {
+  border-radius: 9999px;
+}
+
 .rounded-lg {
   border-radius: 0.5rem;
 }
@@ -885,6 +889,10 @@ video {
 
 .border-t {
   border-top-width: 1px;
+}
+
+.border-amber-500\/40 {
+  border-color: rgb(245 158 11 / 0.4);
 }
 
 .border-coal-700 {
@@ -908,6 +916,10 @@ video {
 
 .border-red-900\/50 {
   border-color: rgb(127 29 29 / 0.5);
+}
+
+.bg-amber-500\/10 {
+  background-color: rgb(245 158 11 / 0.1);
 }
 
 .bg-coal-800 {
@@ -1005,6 +1017,11 @@ video {
 .px-6 {
   padding-left: 1.5rem;
   padding-right: 1.5rem;
+}
+
+.py-0\.5 {
+  padding-top: 0.125rem;
+  padding-bottom: 0.125rem;
 }
 
 .py-1 {
@@ -1155,6 +1172,11 @@ video {
 
 .tracking-wider {
   letter-spacing: 0.05em;
+}
+
+.text-amber-300 {
+  --tw-text-opacity: 1;
+  color: rgb(252 211 77 / var(--tw-text-opacity, 1));
 }
 
 .text-black {

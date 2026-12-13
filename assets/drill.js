@@ -20,6 +20,8 @@
 //   toolbar,           // extra toolbar items, see createToolbar()
 //   bucketSeconds,     // width of the stats chart's time buckets
 //   statsGroups,       // optional breakdown tabs, see createStatsPanel()
+//   items(),           // optional list of every question; enables weak-spot mode
+//   weakGenerate(range, history), // or: a custom weak-spot question picker
 // })
 //
 // Returns { newRound, rerender }.
@@ -31,7 +33,10 @@ function runDrill(cfg) {
   app.innerHTML = `
     <div class="w-full max-w-4xl text-center space-y-8">
       <div class="space-y-2">
-        <div data-instructions class="text-xs uppercase tracking-wider text-gray-500"></div>
+        <div class="flex flex-wrap items-center justify-center gap-2">
+          <div data-instructions class="text-xs uppercase tracking-wider text-gray-500"></div>
+          <div data-weak-badge class="hidden px-2 py-0.5 rounded-full border border-amber-500/40 bg-amber-500/10 text-amber-300 text-xs">Weak spots</div>
+        </div>
         <div data-prompt class="text-4xl sm:text-5xl font-semibold tracking-tight min-h-[3.5rem]"></div>
         <div data-timer class="text-sm font-mono text-gray-500 h-5"></div>
         <div data-live class="text-xs font-mono text-gray-600 h-4"></div>
@@ -96,8 +101,29 @@ function runDrill(cfg) {
     startTime: 0,
     buffer: "", // typed digits in number mode
     showExplanation: false,
-    mode: "random", // "random" or "weak" (weak-spot practice)
+    mode: "random", // "random" or "weak" (weak-spot practice), for the next question
+    qMode: "random", // mode the current question was picked in
   };
+
+  // Weak-spot mode, saved per page.
+  const canWeak = Boolean((cfg.items && cfg.itemKey) || cfg.weakGenerate);
+  const weakKey = `${cfg.storageKey}_weak`;
+  const weakBadge = $("[data-weak-badge]");
+  function setMode(mode) {
+    state.mode = mode;
+    localStorage.setItem(weakKey, mode === "weak" ? "1" : "0");
+    weakBadge.classList.toggle("hidden", mode !== "weak");
+  }
+  if (canWeak && localStorage.getItem(weakKey) === "1") setMode("weak");
+
+  function nextQuestion() {
+    if (state.mode === "weak") {
+      if (cfg.weakGenerate) return cfg.weakGenerate(range, stats.history);
+      const weightOf = makeWeightFn(stats.history, (e) => e.item);
+      return weightedPick(cfg.items(), (q) => weightOf(cfg.itemKey(q)));
+    }
+    return cfg.generate(range);
+  }
 
   // -------------------------------------------------------------------------
   // Answer area
@@ -217,7 +243,8 @@ function runDrill(cfg) {
     state.buffer = "";
     setExplanationVisible(false);
 
-    state.q = cfg.generate(range);
+    state.qMode = state.mode;
+    state.q = nextQuestion();
     promptEl.textContent = cfg.render(state.q);
     renderExplanation();
     timerEl.textContent = " ";
@@ -264,7 +291,7 @@ function runDrill(cfg) {
       time: elapsed,
       correct: isCorrect,
       at: Date.now(),
-      mode: state.mode,
+      mode: state.qMode,
     });
     showLiveAverages();
 
@@ -337,6 +364,16 @@ function runDrill(cfg) {
       isActive: () => state.showExplanation,
     },
     ...(cfg.toolbar || []),
+    ...(canWeak
+      ? [
+          {
+            key: "w",
+            label: "Weak spots",
+            run: () => setMode(state.mode === "weak" ? "random" : "weak"),
+            isActive: () => state.mode === "weak",
+          },
+        ]
+      : []),
     panelItem("s", "Stats & Data", "stats-panel"),
     ...(cfg.usesRange ? [panelItem("r", "Year Range", "range-panel")] : []),
   ]);

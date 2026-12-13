@@ -13,6 +13,8 @@ runDrill({
   render: (century) => `${century}s`,
   answer: (century) => centuryAnchor(century),
   itemKey: (century) => `c:${century}`,
+  items: () =>
+    Array.from({ length: (CENTURY_MAX - CENTURY_MIN) / 100 + 1 }, (_, i) => CENTURY_MIN + i * 100),
   explain(century) {
     const s = doomsdaySteps(makeDate(century, 0, 1));
     return (

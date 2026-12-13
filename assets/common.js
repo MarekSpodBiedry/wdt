@@ -857,6 +857,55 @@ function breakdownRows(history, keyOf) {
   return rows.sort((a, b) => sortValue(b) - sortValue(a));
 }
 
+// ---------------------------------------------------------------------------
+// Weak-spot practice: items you get wrong or answer slowly come up more often.
+//
+//   weight = 1
+//     + 3 * (wrong answers among its last 5)
+//     + 2 * max(0, its mean of last 5 correct / median of all items' means - 1)
+//     + 3 if never seen
+// ---------------------------------------------------------------------------
+
+// Returns weightOf(key), built from `history` grouped by keyOf(entry).
+function makeWeightFn(history, keyOf) {
+  const groups = new Map();
+  for (const e of history) {
+    const key = keyOf(e);
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(e);
+  }
+  const means = new Map();
+  for (const [key, list] of groups) {
+    const recent = list.filter((e) => e.correct).slice(-5);
+    if (recent.length) means.set(key, recent.reduce((s, e) => s + e.time, 0) / recent.length);
+  }
+  const sorted = [...means.values()].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const median = sorted.length
+    ? sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+    : 0;
+
+  return (key) => {
+    const list = groups.get(key);
+    if (!list) return 1 + 3;
+    const wrong = list.slice(-5).filter((e) => !e.correct).length;
+    const mean = means.get(key);
+    const slow = mean !== undefined && median > 0 ? Math.max(0, mean / median - 1) : 0;
+    return 1 + 3 * wrong + 2 * slow;
+  };
+}
+
+function weightedPick(list, weightOf) {
+  const weights = list.map(weightOf);
+  let r = Math.random() * weights.reduce((s, w) => s + w, 0);
+  for (let i = 0; i < list.length; i++) {
+    r -= weights[i];
+    if (r < 0) return list[i];
+  }
+  return list[list.length - 1];
+}
+
 // Stats panel for one history list. Returns { history, add(entry), render, averages }.
 // `groups`: breakdown tabs, [{ label, keyOf(entry) }]; by default entries
 // are grouped by their saved `item`.
