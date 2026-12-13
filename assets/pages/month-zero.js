@@ -5,7 +5,7 @@ runDrill({
   exportName: "doomsday_month_zero",
   instructions: "What weekday is the 0th of this month?",
   answerType: "weekday",
-  methods: true,
+  methods: "date",
   generate: (range) => ({ year: randomInt(range.start, range.end), month: randomInt(1, 12) }),
   render: (q) => formatMonthYear(q.year, q.month),
   answer: (q) => makeDate(q.year, q.month - 1, 0).getUTCDay(),
@@ -14,5 +14,5 @@ runDrill({
     const year = weakYear(range, weightOf);
     return { year, month: weakMonth(year, weightOf) };
   },
-  explain: (q, method) => explainMonthZero(q.year, q.month, method),
+  explain: (q, methods) => explainMonthZero(q.year, q.month, methods),
 });

@@ -240,7 +240,7 @@ app.innerHTML = `
     <div class="flex flex-wrap items-end justify-between gap-3 pt-2">
       <div>
         <h2 class="text-lg font-bold text-gray-100">Question parts</h2>
-        <p class="text-xs text-gray-500">Each part of a question on its own: century, YY, month, day, Mental Math type.</p>
+        <p class="text-xs text-gray-500">Each part of a question on its own: century, YY, month, day, Mod 7 sum.</p>
       </div>
       <div data-metric></div>
     </div>
@@ -630,10 +630,16 @@ function partLayout(dim, seenKeys) {
   } else if (dim === "m") {
     keys = MONTH_ITEMS.map((m) => monthItemKey(m.month, m.leap));
   } else {
-    keys = ["add", "sub", "mul", "div", "mod", "sum7", "combo"].map((op) => `op:${op}`);
+    // Mod 7 totals: 0-18 always, plus any other totals answered (realistic
+    // and custom modes go higher, Doomsday days can go below 0).
+    const seen = seenKeys.filter((k) => keyDim(k) === "s").map((k) => parseInt(k.slice(2), 10));
+    const low = Math.min(0, ...seen);
+    const top = Math.max(18, ...seen);
+    keys = Array.from({ length: top - low + 1 }, (_, i) => `s:${low + i}`);
   }
   const short = (k) => {
     const label = itemLabel(k);
+    if (dim === "s") return k.slice(2);
     return dim === "m" ? label.replace(/^(\w{3})\w*/, "$1").replace(" (leap)", " L").replace(" (common)", " C") : label;
   };
   return {
@@ -670,7 +676,7 @@ function renderParts(list) {
   // One card per part, made once in a fixed order: wide strips first, then
   // the YY and day grids side by side.
   if (!partCards.size) {
-    for (const id of ["c", "m", "op", "yy", "d"]) {
+    for (const id of ["c", "m", "s", "yy", "d"]) {
       const holder = document.createElement("div");
       holder.className = id === "yy" || id === "d" ? "" : "lg:col-span-2";
       section.appendChild(holder);

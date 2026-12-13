@@ -45,7 +45,7 @@ const PAGES = [
   { href: "month-code.html", label: "Month Code", storageKey: "doomsday_drill_monthcode", answerType: "residue" },
   { href: "day-mod.html", label: "Day mod 7", storageKey: "doomsday_drill_daymod", answerType: "residue" },
   { href: "month-zero.html", label: "Month's 0th Day", storageKey: "doomsday_drill_monthzero", answerType: "weekday" },
-  { href: "mental-math.html", label: "Mental Math", storageKey: "doomsday_drill_mentalmath", answerType: "residue" },
+  { href: "mod-7.html", label: "Mod 7", storageKey: "doomsday_drill_mod7", answerType: "residue" },
   { href: "cheat-sheet.html", label: "Cheat Sheet" },
   { href: "stats.html", label: "Stats" },
 ];
@@ -266,30 +266,46 @@ function explainResult(s) {
 }
 
 // ---------------------------------------------------------------------------
-// Calculation methods. The Calculation panel can explain a question with
-// any of them; the choice is saved and shared by all pages.
+// Calculation methods, picked separately for the year and the month. The
+// choice is saved and shared by all pages.
 //
-//   ÷12:      Year Doomsday = anchor + a + b + c (YY = 12a + b, c = b / 4)
-//   Odd + 11: Year Doomsday = anchor + the "odd + 11" count
-//   Codes:    weekday = Y + M + D (mod 7), with month codes
+//   Year Doomsday Y = century anchor + year part:
+//     ÷12:          a + b + c   (YY = 12a + b, c = b ÷ 4)
+//     Odd + 11:     7 − (odd + 11 count mod 7)
+//     YY + YY ÷ 4:  YY + floor(YY ÷ 4)
+//   All three agree mod 7: 12a + b + 3a + c = 15a + b + c, and 15a = a (mod 7).
 //
-// All three give the same year offset: 12a + b + 3a + c = 15a + b + c, and
-// 15a = a (mod 7), so YY + floor(YY / 4) = a + b + c (mod 7).
+//   Month:
+//     Doomsday days: weekday = Y + (D − the month's Doomsday day)
+//     Month codes:   weekday = Y + M + D, with M = (−Doomsday day) mod 7
 // ---------------------------------------------------------------------------
 
-const METHODS = [
+const YEAR_METHODS = [
   { id: "div12", label: "÷12" },
   { id: "odd11", label: "Odd + 11" },
-  { id: "codes", label: "Codes" },
+  { id: "yy4", label: "YY + YY÷4" },
 ];
+const MONTH_METHODS = [
+  { id: "doomsday", label: "Doomsday days" },
+  { id: "codes", label: "Month codes" },
+];
+const METHOD_KEYS = { year: "doomsday_year_method", month: "doomsday_month_method" };
 
-function loadMethod() {
-  const id = localStorage.getItem(STORAGE_KEYS.method);
-  return METHODS.some((m) => m.id === id) ? id : "div12";
+// Returns { year, month }. Older versions saved one method, where "codes"
+// meant YY + YY÷4 with month codes.
+function loadMethods() {
+  const old = localStorage.getItem(STORAGE_KEYS.method);
+  const year = localStorage.getItem(METHOD_KEYS.year) ?? (old === "codes" ? "yy4" : old);
+  const month = localStorage.getItem(METHOD_KEYS.month) ?? (old === "codes" ? "codes" : "doomsday");
+  return {
+    year: YEAR_METHODS.some((m) => m.id === year) ? year : "div12",
+    month: MONTH_METHODS.some((m) => m.id === month) ? month : "doomsday",
+  };
 }
 
-function saveMethod(id) {
-  localStorage.setItem(STORAGE_KEYS.method, id);
+function saveMethods(methods) {
+  localStorage.setItem(METHOD_KEYS.year, methods.year);
+  localStorage.setItem(METHOD_KEYS.month, methods.month);
 }
 
 // What the last two digits of the year add to the century anchor (0-6).
@@ -315,6 +331,14 @@ function odd11Steps(yy) {
   return { first, half, second, rem, offset: (7 - rem) % 7 };
 }
 
+// The year part before any mod 7, by year method (for the Mod 7 drill).
+function rawYearPart(yy, yearMethod) {
+  if (yearMethod === "odd11") return 7 - odd11Steps(yy).rem; // 1-7
+  if (yearMethod === "yy4") return yy + Math.floor(yy / 4); // 0-123
+  const b = yy % 12;
+  return Math.floor(yy / 12) + b + Math.floor(b / 4); // 0-21
+}
+
 function explainYearOdd11(s, n = 2) {
   const o = odd11Steps(s.YY);
   const step = (x, next) =>
@@ -328,15 +352,18 @@ function explainYearOdd11(s, n = 2) {
       <strong>${s.yearDoomsday} (${DAYS_SUN_FIRST[s.yearDoomsday]})</strong>.</p>`;
 }
 
-function explainYearCodes(s, n = 2) {
+function explainYearYY4(s, n = 2) {
   const q = Math.floor(s.YY / 4);
   const off = yearOffset(s.YY);
-  return `<p><strong>${n}. Year (Y), YY = ${s.YY}:</strong><br>
-    &bull; Year offset: ${s.YY} + ${q} (${s.YY} &divide; 4, rounded down) = ${s.YY + q},
+  return `<p><strong>${n}. Year, YY + YY &divide; 4 (YY = ${s.YY}):</strong><br>
+    &bull; ${s.YY} + ${q} (${s.YY} &divide; 4, rounded down) = ${s.YY + q},
       and ${s.YY + q} mod 7 = <strong>${off}</strong>.<br>
-    &bull; Y = (${s.anchor} + ${off}) mod 7 =
+    &bull; Year Doomsday: (${s.anchor} + ${off}) mod 7 =
       <strong>${s.yearDoomsday} (${DAYS_SUN_FIRST[s.yearDoomsday]})</strong>.</p>`;
 }
+
+const yearStepFor = (yearMethod) =>
+  yearMethod === "odd11" ? explainYearOdd11 : yearMethod === "yy4" ? explainYearYY4 : explainYear;
 
 function explainMonthCode(year, month, n = 3) {
   const leap = isLeapYear(year);
@@ -360,39 +387,31 @@ function explainCodesResult(s) {
     <strong>${s.result} (${DAYS_SUN_FIRST[s.result]})</strong>.</p>`;
 }
 
-// Year Doomsday of `year`, explained with `method`.
-function explainYearDoomsday(year, method) {
+// Year Doomsday of `year`, explained with methods.year.
+function explainYearDoomsday(year, methods) {
   const s = doomsdaySteps(makeDate(year, 0, 1));
-  const yearStep =
-    method === "odd11" ? explainYearOdd11 : method === "codes" ? explainYearCodes : explainYear;
-  return explainCentury(s, 1) + yearStep(s, 2);
+  return explainCentury(s, 1) + yearStepFor(methods.year)(s, 2);
 }
 
-// Weekday of `date`, explained with `method`.
-function explainDate(date, method) {
+// Weekday of `date`, explained with { year, month } methods.
+function explainDate(date, methods) {
   const s = doomsdaySteps(date);
-  if (method === "codes") {
-    return (
-      explainCentury(s, 1) +
-      explainYearCodes(s, 2) +
-      explainMonthCode(s.year, s.month, 3) +
-      explainCodesResult(s)
-    );
-  }
-  const yearStep = method === "odd11" ? explainYearOdd11 : explainYear;
-  return explainCentury(s, 1) + yearStep(s, 2) + explainMonth(s, 3) + explainResult(s);
+  const start = explainCentury(s, 1) + yearStepFor(methods.year)(s, 2);
+  return methods.month === "codes"
+    ? start + explainMonthCode(s.year, s.month, 3) + explainCodesResult(s)
+    : start + explainMonth(s, 3) + explainResult(s);
 }
 
 function pad2(n) {
   return String(n).padStart(2, "0");
 }
 
-// Year offset of `yy` (0-99), explained with `method`.
-function explainYearOffset(yy, method) {
+// Year offset of `yy` (0-99), explained with methods.year.
+function explainYearOffset(yy, methods) {
   const off = yearOffset(yy);
   const result = `<p class="pt-2 border-t border-coal-800 text-base text-gray-300">
     <strong>Year offset of ${pad2(yy)}: ${off}</strong>.</p>`;
-  if (method === "odd11") {
+  if (methods.year === "odd11") {
     const o = odd11Steps(yy);
     const step = (x, next) => (x % 2 ? `${x} is odd, add 11: ${next}` : `${x} is even, keep it`);
     return `<p>&bull; ${step(yy, o.first)}.<br>
@@ -400,7 +419,7 @@ function explainYearOffset(yy, method) {
       &bull; ${step(o.half, o.second)}.<br>
       &bull; ${o.second} mod 7 = ${o.rem}, and 7 &minus; ${o.rem} = ${7 - o.rem}${o.offset === 7 - o.rem ? "" : " (= 0)"}.</p>${result}`;
   }
-  if (method === "codes") {
+  if (methods.year === "yy4") {
     const q = Math.floor(yy / 4);
     return `<p>&bull; ${yy} + ${q} (${yy} &divide; 4, rounded down) = ${yy + q}.<br>
       &bull; ${yy + q} mod 7 = ${off}.</p>${result}`;
@@ -414,15 +433,13 @@ function explainYearOffset(yy, method) {
 }
 
 // Weekday of the "0th" of a month (the day before the 1st), explained with
-// `method`. It equals (Y + M) mod 7.
-function explainMonthZero(year, month, method) {
+// { year, month } methods. It equals (Y + M) mod 7.
+function explainMonthZero(year, month, methods) {
   const s = doomsdaySteps(makeDate(year, month - 1, 1));
   const leap = isLeapYear(year);
   const zero = makeDate(year, month - 1, 0).getUTCDay();
-  const yearStep =
-    method === "odd11" ? explainYearOdd11 : method === "codes" ? explainYearCodes : explainYear;
   let monthStep;
-  if (method === "codes") {
+  if (methods.month === "codes") {
     const M = monthCode(month, leap);
     monthStep = `${explainMonthCode(year, month, 3)}
       <p class="pt-2 border-t border-coal-800 text-base text-gray-300">
@@ -436,7 +453,7 @@ function explainMonthZero(year, month, method) {
       <strong>Result:</strong> (${s.yearDoomsday} &minus; ${s.monthAnchor}) mod 7 =
       <strong>${zero} (${DAYS_SUN_FIRST[zero]})</strong>.</p>`;
   }
-  return explainCentury(s, 1) + yearStep(s, 2) + monthStep;
+  return explainCentury(s, 1) + yearStepFor(methods.year)(s, 2) + monthStep;
 }
 
 // The 14 month-code items: January and February have leap and common forms.
@@ -716,29 +733,33 @@ const LOCALES = [
   ["th-TH", "Thai (Thailand)"], ["id-ID", "Indonesian (Indonesia)"], ["vi-VN", "Vietnamese (Vietnam)"],
 ];
 
-// Mental Math question types. At least one stays on.
-const OPS = [
-  { id: "add", label: "Addition (+)" },
-  { id: "sub", label: "Subtraction (−)" },
-  { id: "mul", label: "Multiplication (×)" },
-  { id: "div", label: "Division (÷)" },
-  { id: "mod", label: "A number mod 7" },
-  { id: "sum7", label: "Three numbers 0–6 added" },
-  { id: "combo", label: "Combined (two steps)" },
+// Mod 7 drill: which three numbers it adds.
+//   mod7:      each 0-6
+//   realistic: Y + M + D before any mod 7: Y = anchor + YY + YY / 4 (0-128),
+//              M = month code (0-6), D = day of the month (1-31)
+//   custom:    each between min and max
+const MOD7_KEY = "doomsday_mod7_numbers";
+const MOD7_MODES = [
+  { id: "mod7", label: "Mod 7 (0–6)" },
+  { id: "realistic", label: "Realistic Y + M + D" },
+  { id: "custom", label: "Custom range" },
 ];
-const OPS_KEY = "doomsday_mentalmath_ops";
+const MOD7_MAX = 999;
 
-function loadOps() {
+function loadMod7() {
   try {
-    const ids = JSON.parse(localStorage.getItem(OPS_KEY));
-    const valid = Array.isArray(ids) ? ids.filter((id) => OPS.some((o) => o.id === id)) : [];
-    if (valid.length) return valid;
+    const c = JSON.parse(localStorage.getItem(MOD7_KEY));
+    if (
+      c && MOD7_MODES.some((m) => m.id === c.mode) &&
+      Number.isInteger(c.min) && Number.isInteger(c.max) &&
+      c.min >= 0 && c.min <= c.max && c.max <= MOD7_MAX
+    ) return c;
   } catch (_) {}
-  return OPS.map((o) => o.id);
+  return { mode: "mod7", min: 0, max: 31 };
 }
 
-function saveOps(ids) {
-  localStorage.setItem(OPS_KEY, JSON.stringify(ids));
+function saveMod7(cfg) {
+  localStorage.setItem(MOD7_KEY, JSON.stringify(cfg));
 }
 
 // Years in the range, as the parts the year-based drills ask about.
@@ -754,7 +775,50 @@ function yysInRange(range) {
   return out;
 }
 
-// `hooks` lets the page react: onRange(range), onFormat(), onMethod(id),
+// Year and Month method buttons, used by Settings and the Calculation panel.
+// Clicking saves the choice and calls onPick({ year, month }). Returns
+// refresh(), which marks the saved choice.
+function createMethodPicker(container, { showMonth = true, onPick }) {
+  container.innerHTML = "";
+  const rows = [["year", "Year", YEAR_METHODS]];
+  if (showMonth) rows.push(["month", "Month", MONTH_METHODS]);
+  const buttons = [];
+  for (const [part, label, list] of rows) {
+    const row = document.createElement("div");
+    row.className = "flex flex-wrap items-center gap-1";
+    const name = document.createElement("span");
+    name.className = "text-xs text-gray-500 w-12";
+    name.textContent = label;
+    row.appendChild(name);
+    for (const m of list) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = m.label;
+      b.onclick = () => {
+        b.blur();
+        const methods = { ...loadMethods(), [part]: m.id };
+        saveMethods(methods);
+        refresh();
+        onPick(methods);
+      };
+      row.appendChild(b);
+      buttons.push({ b, part, id: m.id });
+    }
+    container.appendChild(row);
+  }
+  function refresh() {
+    const methods = loadMethods();
+    for (const { b, part, id } of buttons) {
+      b.className =
+        "px-2.5 py-1 rounded-lg text-xs font-medium transition " +
+        (methods[part] === id ? "bg-emerald-500 text-black" : "bg-coal-800 text-gray-400 hover:text-gray-200");
+    }
+  }
+  refresh();
+  return refresh;
+}
+
+// `hooks` lets the page react: onRange(range), onFormat(), onMethod({ year, month }),
 // and the weak-spot toggles { isWeak(), setWeak(on), isShared(), setShared(on) }.
 function createSettingsPanel(parent, hooks) {
   const id = "settings-panel";
@@ -795,11 +859,19 @@ function createSettingsPanel(parent, hooks) {
           <select data-fmt-month class="${inputCls}"><option value="long">Name (January)</option><option value="short">Short name (Jan)</option><option value="2-digit">2 digits (01–12)</option><option value="numeric">Number (1–12)</option></select></label>
       </div>
       <p class="text-xs text-gray-500">Calendar: proleptic Gregorian. Julian and historical calendars are coming later.</p>`) +
-    section("Calculation method", "Which method the Calculation panel (C) shows first.", `<div data-methods class="flex flex-wrap gap-2"></div>`) +
+    section("Calculation method", "Year: how you get the Year Doomsday. Month: Doomsday days or month codes. The Calculation panel (C) and Realistic Mod 7 follow these.", `<div data-methods class="space-y-2"></div>`) +
     section("Weak spots", "Weak spots is saved per page. Shared bias is one setting for all drills.", `
       <div class="space-y-2">${check("weak", "1", "Weak spots on this page (W)")}${check("shared", "1", "Shared bias: average every drill's bias (B)")}</div>`) +
-    section("Mental Math question types", "Which questions Mental Math asks. At least one stays on.", `
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${OPS.map((o) => check("op", o.id, o.label)).join("")}</div>`);
+    section("Mod 7", "The three numbers the Mod 7 drill adds. Applies from the next question.", `
+      <div data-mod7-modes class="flex flex-wrap gap-2"></div>
+      <p data-mod7-note class="text-xs text-gray-400"></p>
+      <div data-mod7-custom class="grid grid-cols-2 gap-4">
+        <label class="space-y-1 block"><span class="text-xs text-gray-500 block">Smallest number</span>
+          <input data-mod7-min type="number" min="0" max="${MOD7_MAX}" class="${inputCls}" /></label>
+        <label class="space-y-1 block"><span class="text-xs text-gray-500 block">Largest number</span>
+          <input data-mod7-max type="number" min="0" max="${MOD7_MAX}" class="${inputCls}" /></label>
+      </div>
+      <p data-mod7-error class="hidden text-xs text-red-400"></p>`);
 
   const $ = (sel) => body.querySelector(sel);
 
@@ -836,35 +908,54 @@ function createSettingsPanel(parent, hooks) {
     };
   }
 
-  // Method.
-  const methodsEl = $("[data-methods]");
-  const methodButtons = METHODS.map((m) => {
+  // Methods.
+  const refreshMethods = createMethodPicker($("[data-methods]"), {
+    onPick(methods) {
+      hooks.onMethod(methods);
+      fill();
+    },
+  });
+
+  // Weak spots and Mod 7.
+  $("[data-weak]").onchange = (ev) => hooks.setWeak(ev.target.checked);
+  $("[data-shared]").onchange = (ev) => hooks.setShared(ev.target.checked);
+  const YEAR_PARTS = {
+    div12: "a + b + c from ÷12",
+    odd11: "7 − (odd + 11 count mod 7)",
+    yy4: "YY + YY ÷ 4",
+  };
+  const mod7Note = (mode, methods) =>
+    mode === "mod7" ? "Each number is 0–6, like Y, M and D after mod 7."
+    : mode === "custom" ? "Each number is between the smallest and largest number below."
+    : `A real date from your year range, nothing reduced. Y = century anchor + ${YEAR_PARTS[methods.year]}. ` +
+      (methods.month === "codes"
+        ? "Then Y + M + D, with M the month code and D the day of the month."
+        : "Then Y + D − the month's Doomsday day, the Doomsday days step.");
+  const mod7Buttons = MOD7_MODES.map((m) => {
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = m.label;
     b.onclick = () => {
-      saveMethod(m.id);
-      hooks.onMethod(m.id);
+      saveMod7({ ...loadMod7(), mode: m.id });
       fill();
     };
-    methodsEl.appendChild(b);
+    $("[data-mod7-modes]").appendChild(b);
     return b;
   });
-
-  // Weak spots and Mental Math types.
-  $("[data-weak]").onchange = (ev) => hooks.setWeak(ev.target.checked);
-  $("[data-shared]").onchange = (ev) => hooks.setShared(ev.target.checked);
-  const opBoxes = [...body.querySelectorAll("[data-op]")];
-  opBoxes.forEach((box) => {
-    box.onchange = () => {
-      const picked = opBoxes.filter((b) => b.checked).map((b) => b.value);
-      if (!picked.length) {
-        box.checked = true;
-        return;
-      }
-      saveOps(picked);
-    };
-  });
+  const applyMod7Range = () => {
+    const min = parseInt($("[data-mod7-min]").value, 10);
+    const max = parseInt($("[data-mod7-max]").value, 10);
+    const err =
+      !Number.isInteger(min) || !Number.isInteger(max) ? "Enter both numbers."
+      : min < 0 || max > MOD7_MAX ? `Numbers must be between 0 and ${MOD7_MAX}.`
+      : min > max ? "The smallest number can't be bigger than the largest."
+      : "";
+    $("[data-mod7-error]").textContent = err;
+    $("[data-mod7-error]").classList.toggle("hidden", !err);
+    if (!err) saveMod7({ mode: "custom", min, max });
+  };
+  $("[data-mod7-min]").onchange = applyMod7Range;
+  $("[data-mod7-max]").onchange = applyMod7Range;
 
   // Show the saved values (on open, and after changes made elsewhere).
   function fill() {
@@ -876,16 +967,20 @@ function createSettingsPanel(parent, hooks) {
     $("[data-fmt-locale]").value = f.locale;
     $("[data-fmt-day]").value = f.options.day;
     $("[data-fmt-month]").value = f.options.month;
-    const method = loadMethod();
-    METHODS.forEach((m, i) => {
-      methodButtons[i].className =
-        "px-3 py-1.5 rounded-lg text-xs font-medium transition " +
-        (m.id === method ? "bg-emerald-500 text-black" : "bg-coal-800 text-gray-400 hover:text-gray-200");
-    });
+    refreshMethods();
     $("[data-weak]").checked = hooks.isWeak();
     $("[data-shared]").checked = hooks.isShared();
-    const ops = loadOps();
-    opBoxes.forEach((b) => (b.checked = ops.includes(b.value)));
+    const mod7 = loadMod7();
+    MOD7_MODES.forEach((m, i) => {
+      mod7Buttons[i].className =
+        "px-3 py-1.5 rounded-lg text-xs font-medium transition " +
+        (m.id === mod7.mode ? "bg-emerald-500 text-black" : "bg-coal-800 text-gray-400 hover:text-gray-200");
+    });
+    $("[data-mod7-note]").textContent = mod7Note(mod7.mode, loadMethods());
+    $("[data-mod7-custom]").classList.toggle("hidden", mod7.mode !== "custom");
+    $("[data-mod7-min]").value = mod7.min;
+    $("[data-mod7-max]").value = mod7.max;
+    $("[data-mod7-error]").classList.add("hidden");
   }
   fill();
   return { refresh: fill };
@@ -977,7 +1072,7 @@ function dailyTrend(history) {
   });
 }
 
-// Readable name for an item key ("yy:37", "m:1L", "c:1900", "d:24", "op:add").
+// Readable name for an item key ("yy:37", "m:1L", "c:1900", "d:24", "s:14").
 function itemLabel(key) {
   const [kind, value] = key.split(":");
   if (kind === "yy") return `YY ${value}`;
@@ -989,11 +1084,7 @@ function itemLabel(key) {
       ? monthItemLabel(month, value.endsWith("L"))
       : monthName(month - 1);
   }
-  if (kind === "op") {
-    const names = { add: "Addition", sub: "Subtraction", mul: "Multiplication", div: "Division",
-      mod: "mod 7", sum7: "Sum mod 7", combo: "Combined" };
-    return names[value] || value;
-  }
+  if (kind === "s") return `Sum ${value}`;
   return key;
 }
 
@@ -1074,7 +1165,7 @@ function weightedPick(list, weightOf) {
 // ---------------------------------------------------------------------------
 // Question parts. Every answer is tagged with keys for the parts of its
 // question, one per dimension: century "c:1900", year digits "yy:37",
-// month "m:3" / "m:1L" / "m:1C", day "d:24", Mental Math type "op:add".
+// month "m:3" / "m:1L" / "m:1C", day "d:24", Mod 7 sum "s:14".
 // Each dimension gets its own weak-spot bias, so pages with many possible
 // questions pick part by part.
 // ---------------------------------------------------------------------------
@@ -1084,7 +1175,7 @@ const DIMENSIONS = [
   { id: "yy", label: "Year (YY)" },
   { id: "m", label: "Month" },
   { id: "d", label: "Day" },
-  { id: "op", label: "Type" },
+  { id: "s", label: "Sum (Mod 7)" },
 ];
 
 const keyDim = (key) => key.split(":")[0];

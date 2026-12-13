@@ -9,8 +9,8 @@ runDrill({
   render: (date) => formatDate(date),
   answer: (date) => date.getUTCDay(),
   historyEntry: (date) => ({ date: date.toISOString() }),
-  methods: true,
-  explain: (date, method) => explainDate(date, method),
+  methods: "date",
+  explain: (date, methods) => explainDate(date, methods),
   keys: (date) => dateKeys(date),
   weakGenerate: (range, weightOf) => weakDate(range, weightOf),
 });

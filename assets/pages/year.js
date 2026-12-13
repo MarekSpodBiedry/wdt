@@ -10,6 +10,6 @@ runDrill({
   weakGenerate: (range, weightOf) => weakYear(range, weightOf),
   render: (year) => String(year),
   answer: (year) => doomsdaySteps(makeDate(year, 0, 1)).yearDoomsday,
-  methods: true,
-  explain: (year, method) => explainYearDoomsday(year, method),
+  methods: "year",
+  explain: (year, methods) => explainYearDoomsday(year, methods),
 });
