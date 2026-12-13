@@ -225,6 +225,8 @@ function runDrill(cfg) {
       question: cfg.render(state.q),
       ...(cfg.historyEntry ? cfg.historyEntry(state.q) : {}),
       keys: cfg.keys(state.q),
+      given: value, // the answer clicked and the right one, 0-6, for the mix-ups chart
+      expected: correctValue,
       time: elapsed,
       correct: isCorrect,
       at: Date.now(),

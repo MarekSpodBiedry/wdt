@@ -36,18 +36,20 @@ const STORAGE_KEYS = {
   method: "doomsday_explain_method",
 };
 
-// Pages shown in the nav bar.
+// Pages shown in the nav bar. Drills carry their history key and answer type.
 const PAGES = [
-  { href: "index.html", label: "Full Date" },
-  { href: "century.html", label: "Century Anchor" },
-  { href: "year-offset.html", label: "Year Offset" },
-  { href: "year.html", label: "Year Doomsday" },
-  { href: "month-code.html", label: "Month Code" },
-  { href: "day-mod.html", label: "Day mod 7" },
-  { href: "month-zero.html", label: "Month's 0th Day" },
-  { href: "mental-math.html", label: "Mental Math" },
+  { href: "index.html", label: "Full Date", storageKey: "doomsday_trainer_history", answerType: "weekday" },
+  { href: "century.html", label: "Century Anchor", storageKey: "doomsday_drill_century", answerType: "weekday" },
+  { href: "year-offset.html", label: "Year Offset", storageKey: "doomsday_drill_yearoffset", answerType: "residue" },
+  { href: "year.html", label: "Year Doomsday", storageKey: "doomsday_drill_year", answerType: "weekday" },
+  { href: "month-code.html", label: "Month Code", storageKey: "doomsday_drill_monthcode", answerType: "residue" },
+  { href: "day-mod.html", label: "Day mod 7", storageKey: "doomsday_drill_daymod", answerType: "residue" },
+  { href: "month-zero.html", label: "Month's 0th Day", storageKey: "doomsday_drill_monthzero", answerType: "weekday" },
+  { href: "mental-math.html", label: "Mental Math", storageKey: "doomsday_drill_mentalmath", answerType: "residue" },
   { href: "cheat-sheet.html", label: "Cheat Sheet" },
+  { href: "stats.html", label: "Stats" },
 ];
+const DRILLS = PAGES.filter((p) => p.storageKey);
 
 // ---------------------------------------------------------------------------
 // Dates
@@ -502,7 +504,8 @@ function isValidHistoryEntry(e) {
     (e.mode === undefined || e.mode === "random" || e.mode === "weak") &&
     (e.item === undefined || typeof e.item === "string") &&
     (e.keys === undefined ||
-      (Array.isArray(e.keys) && e.keys.every((k) => typeof k === "string" && k.includes(":"))))
+      (Array.isArray(e.keys) && e.keys.every((k) => typeof k === "string" && k.includes(":")))) &&
+    [e.given, e.expected].every((v) => v === undefined || (Number.isInteger(v) && v >= 0 && v <= 6))
   );
 }
 
@@ -813,6 +816,7 @@ function dailyTrend(history) {
       day,
       mean: correct.length ? correct.reduce((s, e) => s + e.time, 0) / correct.length : null,
       accuracy: correct.length / list.length,
+      count: list.length,
     };
   });
 }
@@ -963,16 +967,7 @@ function entryKey(e, dim) {
 }
 
 // Answer histories of every drill, for the shared weak-spot bias.
-const DRILL_HISTORY_KEYS = [
-  STORAGE_KEYS.history,
-  "doomsday_drill_century",
-  "doomsday_drill_yearoffset",
-  "doomsday_drill_year",
-  "doomsday_drill_monthcode",
-  "doomsday_drill_daymod",
-  "doomsday_drill_monthzero",
-  "doomsday_drill_mentalmath",
-];
+const DRILL_HISTORY_KEYS = DRILLS.map((d) => d.storageKey);
 const SHARED_WEAK_KEY = "doomsday_weak_shared";
 
 function loadSharedWeak() {
@@ -1075,13 +1070,8 @@ function createStatsPanel(parent, storageKey, { exportName, bucketSeconds = 3 } 
       </table>
       <p class="text-xs text-gray-600 mt-1">ao5 and ao12 drop the best and worst answer, ao100 the best and worst 5. Weak-spot practice isn't counted.</p>
     </div>
-    <div data-trend-box class="hidden">
-      <h3 class="text-sm font-semibold text-gray-400 mb-2">Progress by Day
-        <span class="font-normal text-gray-600">· <span class="text-emerald-400">mean time</span> · <span class="text-gray-400">accuracy</span></span></h3>
-      <div class="bg-coal-950 p-4 rounded-xl border border-coal-800 h-44">
-        <svg data-trend class="w-full h-full"></svg>
-      </div>
-    </div>
+    <a href="stats.html?drill=${storageKey}" class="flex items-center justify-between px-4 py-3 rounded-xl bg-coal-950 border border-coal-800 hover:border-emerald-500/60 text-sm text-gray-300 transition">
+      <span>Progress, heatmaps, mix-ups and more</span><span class="text-emerald-400">All stats →</span></a>
     <div data-breakdown-box class="hidden">
       <div class="flex flex-wrap justify-between items-center gap-2 mb-2">
         <h3 class="text-sm font-semibold text-gray-400">Slowest Items</h3>
@@ -1197,9 +1187,6 @@ function createStatsPanel(parent, storageKey, { exportName, bucketSeconds = 3 } 
       $(`[data-avg="${n}-best"]`).textContent = formatSeconds(avg[n].best);
     }
 
-    const trend = dailyTrend(h);
-    $("[data-trend-box]").classList.toggle("hidden", trend.length < 2);
-    if (trend.length >= 2) drawTrend($("[data-trend]"), trend);
 
     renderBreakdown();
 
@@ -1271,55 +1258,6 @@ function createStatsPanel(parent, storageKey, { exportName, bucketSeconds = 3 } 
   };
 
   return stats;
-}
-
-// Line chart, one point per day: mean time (left scale, emerald) and
-// accuracy (right scale 0-100%, gray, dashed).
-function drawTrend(svg, days) {
-  const NS = "http://www.w3.org/2000/svg";
-  svg.innerHTML = "";
-  const width = svg.clientWidth || 500;
-  const height = 140;
-  const left = 34;
-  const right = 34;
-  const top = 8;
-  const bottom = 18;
-  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-  const plotH = height - top - bottom;
-  const x = (i) => left + (i * (width - left - right)) / (days.length - 1);
-  const maxMean = Math.max(...days.map((d) => d.mean || 0)) || 1;
-  const yTime = (ms) => top + plotH - (ms / maxMean) * plotH;
-  const yAcc = (a) => top + plotH - a * plotH;
-
-  const add = (tag, attrs, text) => {
-    const el = document.createElementNS(NS, tag);
-    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
-    if (text !== undefined) el.textContent = text;
-    svg.appendChild(el);
-    return el;
-  };
-  const label = (px, py, anchor, text) =>
-    add("text", { x: px, y: py, fill: "#6b7280", "font-size": "10", "text-anchor": anchor }, text);
-
-  add("line", { x1: left, x2: width - right, y1: top + plotH, y2: top + plotH, stroke: "#1c1c1c" });
-  label(left - 4, top + 8, "end", `${(maxMean / 1000).toFixed(1)}s`);
-  label(left - 4, top + plotH, "end", "0s");
-  label(width - right + 4, top + 8, "start", "100%");
-  label(width - right + 4, top + plotH, "start", "0%");
-  label(left, height - 4, "start", days[0].day);
-  label(width - right, height - 4, "end", days[days.length - 1].day);
-
-  const accPoints = days.map((d, i) => `${x(i)},${yAcc(d.accuracy)}`).join(" ");
-  add("polyline", { points: accPoints, fill: "none", stroke: "#9ca3af", "stroke-width": "1.5", "stroke-dasharray": "4 3" });
-
-  const timed = days.map((d, i) => ({ ...d, i })).filter((d) => d.mean !== null);
-  add("polyline", {
-    points: timed.map((d) => `${x(d.i)},${yTime(d.mean)}`).join(" "),
-    fill: "none", stroke: "#10b981", "stroke-width": "2",
-  });
-  for (const d of timed) {
-    add("circle", { cx: x(d.i), cy: yTime(d.mean), r: "3", fill: "#10b981" });
-  }
 }
 
 function drawHistogram(svg, solves, bucketSeconds) {
