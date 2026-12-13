@@ -46,6 +46,7 @@ const PAGES = [
   { href: "day-mod.html", label: "Day mod 7" },
   { href: "month-zero.html", label: "Month's 0th Day" },
   { href: "mental-math.html", label: "Mental Math" },
+  { href: "cheat-sheet.html", label: "Cheat Sheet" },
 ];
 
 // ---------------------------------------------------------------------------
