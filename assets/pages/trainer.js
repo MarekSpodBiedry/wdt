@@ -15,10 +15,8 @@ const drill = runDrill({
   render: (date) => formatDate(date, formatConfig),
   answer: (date) => date.getUTCDay(),
   historyEntry: (date) => ({ date: date.toISOString() }),
-  explain(date) {
-    const s = doomsdaySteps(date);
-    return explainCentury(s, 1) + explainYear(s, 2) + explainMonth(s, 3) + explainResult(s);
-  },
+  methods: true,
+  explain: (date, method) => explainDate(date, method),
   toolbar: [
     {
       key: "t",

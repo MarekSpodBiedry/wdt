@@ -12,7 +12,8 @@
 //   generate(range),   // returns a new question; range = { start, end }
 //   render(q),         // text shown for the question
 //   answer(q),         // correct answer: weekday 0-6 (Sunday = 0) or a number
-//   explain(q),        // HTML for the explanation panel (key C)
+//   explain(q, method),// HTML for the explanation panel (key C)
+//   methods,           // true: the panel gets tabs to pick a method (METHODS)
 //   historyEntry(q),   // optional extra fields saved with each answer
 //   itemKey(q),        // optional stable id of the item, e.g. "yy:37"; saved as `item`
 //   usesRange,         // show the Year Range panel (key R)
@@ -36,7 +37,10 @@ function runDrill(cfg) {
       <div data-answers></div>
       <div id="toolbar"></div>
       <div id="explanation-panel" class="hidden max-w-xl mx-auto bg-coal-900 border border-coal-700 rounded-2xl p-6 text-left space-y-4 shadow-xl text-sm sm:text-base">
-        <h3 class="text-emerald-400 font-semibold tracking-wide uppercase text-xs">How to work it out</h3>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-emerald-400 font-semibold tracking-wide uppercase text-xs">How to work it out</h3>
+          <div data-methods class="flex gap-1"></div>
+        </div>
         <div data-explanation class="space-y-3 text-gray-400 leading-relaxed"></div>
       </div>
       <div id="panels" class="space-y-4"></div>
@@ -197,7 +201,7 @@ function runDrill(cfg) {
 
     state.q = cfg.generate(range);
     promptEl.textContent = cfg.render(state.q);
-    explanationEl.innerHTML = cfg.explain(state.q);
+    renderExplanation();
     timerEl.textContent = " ";
 
     if (numberDisplay) showBuffer();
@@ -261,6 +265,37 @@ function runDrill(cfg) {
   // -------------------------------------------------------------------------
 
   let refreshToolbar = () => {};
+
+  let method = loadMethod();
+  const methodsEl = $("[data-methods]");
+  const methodButtons = cfg.methods
+    ? METHODS.map((m) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = m.label;
+        btn.onclick = () => {
+          method = m.id;
+          saveMethod(method);
+          btn.blur();
+          renderExplanation();
+        };
+        methodsEl.appendChild(btn);
+        return btn;
+      })
+    : [];
+
+  function renderExplanation() {
+    METHODS.forEach((m, i) => {
+      if (!methodButtons[i]) return;
+      methodButtons[i].className =
+        "px-2 py-1 rounded-lg text-xs font-medium transition " +
+        (m.id === method
+          ? "bg-emerald-500 text-black"
+          : "bg-coal-800 text-gray-400 hover:text-gray-200");
+    });
+    if (state.q) explanationEl.innerHTML = cfg.explain(state.q, method);
+  }
+  renderExplanation();
 
   function setExplanationVisible(visible) {
     state.showExplanation = visible;

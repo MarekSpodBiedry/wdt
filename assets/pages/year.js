@@ -9,8 +9,6 @@ runDrill({
   generate: (range) => randomInt(range.start, range.end),
   render: (year) => String(year),
   answer: (year) => doomsdaySteps(makeDate(year, 0, 1)).yearDoomsday,
-  explain(year) {
-    const s = doomsdaySteps(makeDate(year, 0, 1));
-    return explainCentury(s, 1) + explainYear(s, 2);
-  },
+  methods: true,
+  explain: (year, method) => explainYearDoomsday(year, method),
 });

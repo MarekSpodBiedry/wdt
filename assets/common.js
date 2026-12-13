@@ -33,6 +33,7 @@ const STORAGE_KEYS = {
   history: "doomsday_trainer_history", // main trainer
   format: "doomsday_trainer_format",
   range: "doomsday_trainer_range",
+  method: "doomsday_explain_method",
 };
 
 // Pages shown in the nav bar.
@@ -254,6 +255,124 @@ function explainResult(s) {
   return `<p class="pt-2 border-t border-coal-800 text-base text-gray-300">
     <strong>Result:</strong> (${s.yearDoomsday} + ${s.dayDiff}) mod 7 =
     <strong>${s.result} (${DAYS_SUN_FIRST[s.result]})</strong>.</p>`;
+}
+
+// ---------------------------------------------------------------------------
+// Calculation methods. The Calculation panel can explain a question with
+// any of them; the choice is saved and shared by all pages.
+//
+//   ÷12:      Year Doomsday = anchor + a + b + c (YY = 12a + b, c = b / 4)
+//   Odd + 11: Year Doomsday = anchor + the "odd + 11" count
+//   Codes:    weekday = Y + M + D (mod 7), with month codes
+//
+// All three give the same year offset: 12a + b + 3a + c = 15a + b + c, and
+// 15a = a (mod 7), so YY + floor(YY / 4) = a + b + c (mod 7).
+// ---------------------------------------------------------------------------
+
+const METHODS = [
+  { id: "div12", label: "÷12" },
+  { id: "odd11", label: "Odd + 11" },
+  { id: "codes", label: "Codes" },
+];
+
+function loadMethod() {
+  const id = localStorage.getItem(STORAGE_KEYS.method);
+  return METHODS.some((m) => m.id === id) ? id : "div12";
+}
+
+function saveMethod(id) {
+  localStorage.setItem(STORAGE_KEYS.method, id);
+}
+
+// What the last two digits of the year add to the century anchor (0-6).
+function yearOffset(yy) {
+  return (yy + Math.floor(yy / 4)) % 7;
+}
+
+// Month code = weekday offset of the "0th" of the month
+// = (-Doomsday day of the month) mod 7. Index 0 = January.
+const MONTH_CODES = [4, 0, 0, 3, 5, 1, 3, 6, 2, 4, 0, 2];
+
+function monthCode(month /* 1-12 */, leap) {
+  if (leap && month === 1) return 3;
+  if (leap && month === 2) return 6;
+  return MONTH_CODES[month - 1];
+}
+
+function odd11Steps(yy) {
+  const first = yy % 2 ? yy + 11 : yy;
+  const half = first / 2;
+  const second = half % 2 ? half + 11 : half;
+  const rem = second % 7;
+  return { first, half, second, rem, offset: (7 - rem) % 7 };
+}
+
+function explainYearOdd11(s, n = 2) {
+  const o = odd11Steps(s.YY);
+  const step = (x, next) =>
+    x % 2 ? `${x} is odd, so add 11: <strong>${next}</strong>` : `${x} is even, keep it`;
+  return `<p><strong>${n}. Year, odd + 11 (YY = ${s.YY}):</strong><br>
+    &bull; ${step(s.YY, o.first)}.<br>
+    &bull; Halve it: ${o.first} &divide; 2 = <strong>${o.half}</strong>.<br>
+    &bull; ${step(o.half, o.second)}.<br>
+    &bull; ${o.second} mod 7 = ${o.rem}, and 7 &minus; ${o.rem} = <strong>${7 - o.rem}</strong>${o.offset === 7 - o.rem ? "" : " (= 0)"}.<br>
+    &bull; Year Doomsday: (${s.anchor} + ${o.offset}) mod 7 =
+      <strong>${s.yearDoomsday} (${DAYS_SUN_FIRST[s.yearDoomsday]})</strong>.</p>`;
+}
+
+function explainYearCodes(s, n = 2) {
+  const q = Math.floor(s.YY / 4);
+  const off = yearOffset(s.YY);
+  return `<p><strong>${n}. Year (Y), YY = ${s.YY}:</strong><br>
+    &bull; Year offset: ${s.YY} + ${q} (${s.YY} &divide; 4, rounded down) = ${s.YY + q},
+      and ${s.YY + q} mod 7 = <strong>${off}</strong>.<br>
+    &bull; Y = (${s.anchor} + ${off}) mod 7 =
+      <strong>${s.yearDoomsday} (${DAYS_SUN_FIRST[s.yearDoomsday]})</strong>.</p>`;
+}
+
+function explainMonthCode(year, month, n = 3) {
+  const leap = isLeapYear(year);
+  const code = monthCode(month, leap);
+  const anchor = monthAnchorDay(year, month);
+  const leapNote =
+    month <= 2 ? ` ${year} is ${leap ? "a leap year" : "not a leap year"}.` : "";
+  return `<p><strong>${n}. Month (M):</strong><br>
+    &bull; ${monthName(month - 1)} code = <strong>${code}</strong>.${leapNote}<br>
+    &bull; Why: Doomsday falls on the ${ordinal(anchor)}, and &minus;${anchor} mod 7 = ${code}.
+      That's the weekday of the "0th" of the month.</p>`;
+}
+
+function explainCodesResult(s) {
+  const Y = s.yearDoomsday;
+  const M = monthCode(s.month, isLeapYear(s.year));
+  const D = s.day % 7;
+  return `<p><strong>4. Day (D):</strong> ${s.day} mod 7 = <strong>${D}</strong>.</p>
+    <p class="pt-2 border-t border-coal-800 text-base text-gray-300">
+    <strong>Result:</strong> (Y + M + D) mod 7 = (${Y} + ${M} + ${D}) mod 7 =
+    <strong>${s.result} (${DAYS_SUN_FIRST[s.result]})</strong>.</p>`;
+}
+
+// Year Doomsday of `year`, explained with `method`.
+function explainYearDoomsday(year, method) {
+  const s = doomsdaySteps(makeDate(year, 0, 1));
+  const yearStep =
+    method === "odd11" ? explainYearOdd11 : method === "codes" ? explainYearCodes : explainYear;
+  return explainCentury(s, 1) + yearStep(s, 2);
+}
+
+// Weekday of `date`, explained with `method`.
+function explainDate(date, method) {
+  const s = doomsdaySteps(date);
+  if (method === "codes") {
+    return (
+      explainCentury(s, 1) +
+      explainYearCodes(s, 2) +
+      explainMonthCode(s.year, s.month, 3) +
+      explainCodesResult(s)
+    );
+  }
+  const yearStep = method === "odd11" ? explainYearOdd11 : explainYear;
+  return explainCentury(s, 1) + yearStep(s, 2) + explainMonth(s, 3) + explainResult(s);
 }
 
 // ---------------------------------------------------------------------------
