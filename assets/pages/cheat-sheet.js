@@ -3,7 +3,8 @@
 
 renderNav();
 
-const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const monthStyle = loadFormatConfig().options.month;
+
 
 const card = (title, body, note = "") => `
   <section class="bg-coal-900 border border-coal-700 rounded-2xl p-5 sm:p-6 text-left space-y-3">
@@ -33,7 +34,7 @@ function grid(valueOf, rowLabel) {
 }
 
 const weekdays = table(
-  DAYS_SUN_FIRST.map((d) => d),
+  [0, 1, 2, 3, 4, 5, 6].map((d) => weekdayName(d)),
   [[0, 1, 2, 3, 4, 5, 6].map((n) => td(n))],
 );
 
@@ -42,7 +43,7 @@ const centuries = table(
   [1600, 1700, 1800, 1900, 2000, 2100, 2200, 2300, 2400].map((c) => [
     td(`${c}s`),
     td(centuryAnchor(c)),
-    td(DAYS_SUN_FIRST[centuryAnchor(c)], "text-gray-400 font-sans"),
+    td(weekdayName(centuryAnchor(c)), "text-gray-400 font-sans"),
   ]),
 );
 
@@ -53,7 +54,8 @@ const yearTable = (century) =>
   grid((yy) => (centuryAnchor(century) + yearOffset(yy)) % 7, (r) => `${century / 100}${r}_`);
 
 const months = table(
-  ["", ...Array.from({ length: 12 }, (_, i) => monthName(i).slice(0, 3))],
+  // Month style from Settings; full names shortened so 12 columns fit.
+  ["", ...Array.from({ length: 12 }, (_, i) => monthName(i, monthStyle === "long" ? "short" : monthStyle))],
   [
     [td("Doomsday", "text-gray-500 font-sans"), ...Array.from({ length: 12 }, (_, i) => td(monthAnchorDay(2001, i + 1)))],
     [td("leap", "text-gray-500 font-sans"), td(monthAnchorDay(2000, 1)), td(monthAnchorDay(2000, 2)), ...Array(10).fill(td(""))],

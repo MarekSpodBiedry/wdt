@@ -29,7 +29,7 @@ const tooltip = (extra = {}) => ({
 });
 const valueAxis = (extra = {}) => ({
   type: "value",
-  axisLabel: { ...baseText },
+  axisLabel: { ...baseText, formatter: (v) => v.toLocaleString(appLocale()) },
   splitLine: { lineStyle: { color: GRID, width: 1 } },
   axisLine: { show: false },
   ...extra,
@@ -50,7 +50,7 @@ const timeAxis = () => ({
   splitLine: { show: false },
 });
 
-const seconds = (ms) => (ms === null || ms === undefined ? "–" : `${(ms / 1000).toFixed(2)}s`);
+const seconds = (ms) => (ms === null || ms === undefined ? "–" : `${localNumber(ms / 1000, 2)}s`);
 const percent = (x) => (x === null || x === undefined ? "–" : `${Math.round(x * 100)}%`);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
@@ -320,7 +320,7 @@ function renderKpis(list) {
   const avg = rollingAverages(list);
   const minutes = Math.round(totalMs / 60000);
   $("[data-kpis]").innerHTML = [
-    statTile("Answers", list.length.toLocaleString("en-GB")),
+    statTile("Answers", list.length.toLocaleString(appLocale())),
     statTile("Accuracy", percent(accuracyOf(list))),
     statTile("Best single", seconds(avg.pb)),
     drill
@@ -411,10 +411,10 @@ function renderRolling(list) {
         trigger: "axis",
         axisPointer: { type: "line", lineStyle: { color: AXIS } },
         formatter: (ps) =>
-          `<b>${ps[0].value[1] === null ? "DNF" : ps[0].value[1].toFixed(2) + "s"}</b><br>ao12 at answer ${ps[0].value[0]}`,
+          `<b>${ps[0].value[1] === null ? "DNF" : localNumber(ps[0].value[1], 2) + "s"}</b><br>ao12 at answer ${ps[0].value[0]}`,
       }),
       xAxis: valueAxis({ name: "Answer", nameLocation: "middle", nameGap: 26, nameTextStyle: baseText, min: 12, splitLine: { show: false }, axisLine: { show: true, lineStyle: { color: AXIS } } }),
-      yAxis: valueAxis({ axisLabel: { ...baseText, formatter: "{value}s" } }),
+      yAxis: valueAxis({ axisLabel: { ...baseText, formatter: (v) => `${v.toLocaleString(appLocale())}s` } }),
       series: [
         {
           type: "line",
@@ -426,7 +426,7 @@ function renderRolling(list) {
           // The label follows the line while it animates, so it also sees DNF gaps.
           endLabel: {
             show: last[1] !== null,
-            formatter: (p) => (p.value[1] === null ? "" : `${p.value[1].toFixed(2)}s`),
+            formatter: (p) => (p.value[1] === null ? "" : `${localNumber(p.value[1], 2)}s`),
             ...baseText,
             color: INK,
           },
@@ -437,14 +437,14 @@ function renderRolling(list) {
                   symbol: "none",
                   silent: true,
                   lineStyle: { color: INK2, type: [6, 4], width: 1.5 },
-                  label: { formatter: `Best ${(best / 1000).toFixed(2)}s`, position: "insideEndTop", ...baseText },
+                  label: { formatter: `Best ${localNumber(best / 1000, 2)}s`, position: "insideEndTop", ...baseText },
                   data: [{ yAxis: +(best / 1000).toFixed(3) }],
                 },
         },
       ],
     },
     ["Answer", "ao12"],
-    points.map(([n, v]) => [n, v === null ? "DNF" : `${v.toFixed(2)}s`]).reverse(),
+    points.map(([n, v]) => [n, v === null ? "DNF" : `${localNumber(v, 2)}s`]).reverse(),
   );
 }
 
@@ -461,7 +461,7 @@ function renderDaily(list) {
     tooltip: tooltip({
       trigger: "axis",
       axisPointer: { type: "line", lineStyle: { color: AXIS } },
-      formatter: (ps) => `<b>${fmt(ps[0].value[1])}</b><br>${new Date(ps[0].value[0]).toLocaleDateString("en-GB")}`,
+      formatter: (ps) => `<b>${fmt(ps[0].value[1])}</b><br>${new Date(ps[0].value[0]).toLocaleDateString(appLocale())}`,
     }),
     xAxis: timeAxis(),
     yAxis: valueAxis(extra),
@@ -486,13 +486,13 @@ function renderDaily(list) {
   }
   const meanData = days.filter((d) => d.mean !== null).map((d) => [dayMs(d.day), +(d.mean / 1000).toFixed(3)]);
   cards.dailyMean.show(
-    lineOption(meanData, "Mean time", (v) => `${v.toFixed(2)}s`, { axisLabel: { ...baseText, formatter: "{value}s" } }),
+    lineOption(meanData, "Mean time", (v) => `${localNumber(v, 2)}s`, { axisLabel: { ...baseText, formatter: (v) => `${v.toLocaleString(appLocale())}s` } }),
     ["Day", "Mean time", "Accuracy", "Answers"],
     days.map((d) => [d.day, seconds(d.mean), percent(d.accuracy), d.count]).reverse(),
   );
   cards.dailyAcc.show(
     lineOption(days.map((d) => [dayMs(d.day), Math.round(d.accuracy * 100)]), "Accuracy", (v) => `${v}%`, {
-      min: 0, max: 100, axisLabel: { ...baseText, formatter: "{value}%" },
+      min: 0, max: 100, axisLabel: { ...baseText, formatter: (v) => `${v.toLocaleString(appLocale())}%` },
     }),
     ["Day", "Accuracy", "Answers"],
     days.map((d) => [d.day, percent(d.accuracy), d.count]).reverse(),
@@ -545,8 +545,8 @@ function renderCalendar(list) {
         range: [localDayKey(start.getTime()), localDayKey(end.getTime())],
         itemStyle: { color: EMPTY, borderColor: SURFACE, borderWidth: 2 },
         splitLine: { show: false },
-        dayLabel: { ...baseText, firstDay: 1, nameMap: ["S", "M", "T", "W", "T", "F", "S"] },
-        monthLabel: { ...baseText },
+        dayLabel: { ...baseText, firstDay: 1, nameMap: [0, 1, 2, 3, 4, 5, 6].map((d) => weekdayName(d, "short")) },
+        monthLabel: { ...baseText, nameMap: Array.from({ length: 12 }, (_, i) => monthName(i, "short")) },
         yearLabel: { show: false },
       },
       series: [{ type: "heatmap", coordinateSystem: "calendar", data }],
@@ -560,7 +560,7 @@ function renderHours(list) {
   const card = cards.hours;
   const timed = list.filter((e) => e.at !== undefined);
   if (!timed.length) return card.empty("No answers with a time yet.");
-  const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const DAYS = MONDAY_FIRST.map((d) => weekdayName(d, "short"));
   const grid = Array.from({ length: 7 }, () => new Array(24).fill(0));
   for (const e of timed) {
     const d = new Date(e.at);
@@ -648,10 +648,15 @@ function partLayout(dim, seenKeys) {
     const top = Math.max(18, ...seen);
     keys = Array.from({ length: top - low + 1 }, (_, i) => `s:${low + i}`);
   }
+  // Axis labels: months in the Settings month style (full names shortened
+  // to fit), Jan/Feb marked L (leap) or C (common).
+  const monthStyle = loadFormatConfig().options.month;
   const short = (k) => {
-    const label = itemLabel(k);
     if (dim === "s") return k.slice(2);
-    return dim === "m" ? label.replace(/^(\w{3})\w*/, "$1").replace(" (leap)", " L").replace(" (common)", " C") : label;
+    if (dim !== "m") return itemLabel(k);
+    const v = k.slice(2);
+    const name = monthName(parseInt(v, 10) - 1, monthStyle === "long" ? "short" : monthStyle);
+    return v.endsWith("L") ? `${name} L` : v.endsWith("C") ? `${name} C` : name;
   };
   return {
     xs: keys.map(short),
@@ -730,7 +735,7 @@ function renderParts(list) {
       : s.mean === null ? null : +(s.mean / 1000).toFixed(2);
     const values = cells.map((c) => valueOf(c.s)).filter((v) => v !== null);
     const fmt = (v) =>
-      v === null ? "–" : metric.id === "bias" ? v.toFixed(2) : metric.id === "accuracy" ? `${v}%` : metric.id === "mean" ? `${v.toFixed(2)}s` : String(v);
+      v === null ? "–" : metric.id === "bias" ? localNumber(v, 2) : metric.id === "accuracy" ? `${v}%` : metric.id === "mean" ? `${localNumber(v, 2)}s` : String(v);
     const legend =
       metric.id === "bias" ? ["Comes up more", "Less"]
       : metric.id === "mean" ? ["Slower", "Faster"]
@@ -750,7 +755,7 @@ function renderParts(list) {
             const c = cells[p.dataIndex];
             return `<b>${esc(fmt(valueOf(c.s)))}</b> ${esc(metric.label.toLowerCase())}<br>${esc(c.label)}<br>
               ${c.s.count} answers · ${percent(c.s.accuracy)} · mean ${seconds(c.s.mean)}<br>
-              Weak-spot bias ${c.s.bias.toFixed(2)}`;
+              Weak-spot bias ${localNumber(c.s.bias, 2)}`;
           },
         }),
         xAxis: categoryAxis(layout.xs, { position: "top", axisLine: { show: false }, axisLabel: { ...baseText, rotate: layout.rotate || 0 } }),
@@ -774,7 +779,7 @@ function renderParts(list) {
       ["Part", "Answers", "Accuracy", "Mean time", "Last 5 correct", "Bias"],
       [...cells]
         .sort((a, b) => (valueOf(b.s) ?? -Infinity) - (valueOf(a.s) ?? -Infinity))
-        .map((c) => [c.label, c.s.count, percent(c.s.accuracy), seconds(c.s.mean), seconds(c.s.recent), c.s.bias.toFixed(2)]),
+        .map((c) => [c.label, c.s.count, percent(c.s.accuracy), seconds(c.s.mean), seconds(c.s.recent), localNumber(c.s.bias, 2)]),
     );
   }
 }
@@ -791,7 +796,7 @@ function renderMixups(list) {
   if (!wrong.length) return card.empty("No wrong answers recorded yet (older answers didn't save the pick).");
   const weekday = drill.answerType === "weekday";
   const order = weekday ? [1, 2, 3, 4, 5, 6, 0] : [0, 1, 2, 3, 4, 5, 6];
-  const names = weekday ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] : order.map(String);
+  const names = weekday ? order.map((d) => weekdayName(d, "short")) : order.map(String);
   const counts = new Map();
   for (const e of wrong) {
     const k = `${e.expected},${e.given}`;
@@ -846,7 +851,7 @@ function renderSlowest(list) {
           return `<b>${seconds(r.recent)}</b><br>${esc(itemLabel(r.key))}<br>${r.count} answers · ${percent(r.accuracy)}`;
         },
       }),
-      xAxis: valueAxis({ axisLabel: { ...baseText, formatter: "{value}s" } }),
+      xAxis: valueAxis({ axisLabel: { ...baseText, formatter: (v) => `${v.toLocaleString(appLocale())}s` } }),
       yAxis: categoryAxis(top.map((r) => itemLabel(r.key)), { inverse: true }),
       series: [
         {
@@ -854,7 +859,7 @@ function renderSlowest(list) {
           data: top.map((r) => +(r.recent / 1000).toFixed(2)),
           barMaxWidth: 16,
           itemStyle: { color: ACCENT, borderRadius: [0, 4, 4, 0] },
-          label: { show: true, position: "right", ...baseText, formatter: (p) => `${p.value.toFixed(2)}s` },
+          label: { show: true, position: "right", ...baseText, formatter: (p) => `${localNumber(p.value, 2)}s` },
         },
       ],
     },

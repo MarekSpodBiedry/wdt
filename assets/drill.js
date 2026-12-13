@@ -133,16 +133,17 @@ function startDrill(cfg) {
       : "w-[calc((100%-2.25rem)/4)] sm:w-[calc((100%-4.5rem)/7)]";
   const setBg = (btn, bg) => (btn.className = `${btnBase} ${width} ${bg}`);
 
-  // Weekdays: Monday first, values Sunday = 0. Residues: 0 to 6.
+  // Weekdays: Monday first, values Sunday = 0, names in the Settings
+  // language. Residues: 0 to 6.
   const residue = cfg.answerType === "residue";
-  const labels = residue ? ["0", "1", "2", "3", "4", "5", "6"] : DAYS_MON_FIRST;
-  const buttonValues = residue ? [0, 1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5, 6, 0];
+  const buttonValues = residue ? [0, 1, 2, 3, 4, 5, 6] : MONDAY_FIRST;
+  const buttonLabel = (v) => (residue ? String(v) : weekdayName(v));
 
   answersEl.className = "max-w-4xl mx-auto flex flex-wrap justify-center gap-3";
-  const answerButtons = labels.map((label, i) => {
+  const answerButtons = buttonValues.map((value, i) => {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.textContent = label;
+    btn.textContent = buttonLabel(value);
     setBg(btn, idleBg);
     btn.onclick = () => {
       btn.blur(); // so Space/Enter don't press it again
@@ -291,8 +292,11 @@ function startDrill(cfg) {
       range = r;
       if (!state.firstRound) newRound();
     },
+    // Language or month style changed: redraw every name on the page.
     onFormat() {
+      answerButtons.forEach((btn, i) => (btn.textContent = buttonLabel(buttonValues[i])));
       if (state.q && !state.firstRound) promptEl.textContent = cfg.render(state.q);
+      renderExplanation();
     },
     onMethod(m) {
       methods = m;
@@ -361,16 +365,16 @@ function startDrill(cfg) {
   });
 
   showStartScreen();
-
-
 }
 
+// Time like 4.321s (or 4,321s, with the Settings language's decimal mark).
 function formatElapsed(ms) {
   const pad = (n, size) => n.toString().padStart(size, "0");
   const minutes = Math.floor(ms / 60000);
   const seconds = Math.floor((ms % 60000) / 1000);
   const millis = Math.floor(ms % 1000);
+  const mark = localNumber(1.5, 1).charAt(1);
   return minutes > 0
-    ? `${pad(minutes, 2)}:${pad(seconds, 2)}.${pad(millis, 3)}`
-    : `${seconds}.${pad(millis, 3)}s`;
+    ? `${pad(minutes, 2)}:${pad(seconds, 2)}${mark}${pad(millis, 3)}`
+    : `${seconds}${mark}${pad(millis, 3)}s`;
 }

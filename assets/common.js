@@ -8,26 +8,10 @@ const MIN_YEAR = 1;
 const MAX_YEAR = 9999;
 const DAY_MS = 86400000;
 
-// Button order (Monday first).
-const DAYS_MON_FIRST = [
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
-  "Sunday",
-];
-// Doomsday numbering (Sunday = 0), matching Date#getUTCDay().
-const DAYS_SUN_FIRST = [
-  "Sunday",
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
-];
+// Weekdays use Doomsday numbering (Sunday = 0), matching Date#getUTCDay().
+// Answer buttons run Monday first. Names come from weekdayName(), in the
+// language picked in Settings.
+const MONDAY_FIRST = [1, 2, 3, 4, 5, 6, 0];
 
 const STORAGE_KEYS = {
   history: "doomsday_trainer_history", // main trainer
@@ -98,11 +82,35 @@ function randomInt(min, max) {
   return min + Math.floor(Math.random() * (max - min + 1));
 }
 
-function monthName(monthIndex) {
-  return makeDate(2000, monthIndex, 1).toLocaleDateString("en-GB", {
-    month: "long",
-    timeZone: "UTC",
-  });
+// ---------------------------------------------------------------------------
+// Names and numbers in the language picked in Settings (Date format). Every
+// month name, weekday name, date and time shown goes through these.
+// ---------------------------------------------------------------------------
+
+const appLocale = () => loadFormatConfig().locale;
+
+const capitalize = (s) => s.charAt(0).toLocaleUpperCase(appLocale()) + s.slice(1);
+
+// A month: style "long" (January), "short" (Jan), "numeric" (1) or
+// "2-digit" (01), as Intl gives them for the locale. By default the month
+// style picked in Settings, so every month shown matches it.
+function monthName(monthIndex, style = loadFormatConfig().options.month) {
+  return capitalize(
+    makeDate(2000, monthIndex, 1).toLocaleDateString(appLocale(), { month: style, timeZone: "UTC" }),
+  );
+}
+
+// Weekday name, Sunday = 0. style "long" (Monday) or "short" (Mon).
+function weekdayName(day, style = "long") {
+  // 1 January 2023 was a Sunday.
+  return capitalize(
+    makeDate(2023, 0, 1 + day).toLocaleDateString(appLocale(), { weekday: style, timeZone: "UTC" }),
+  );
+}
+
+// A number with the locale's decimal separator, e.g. 1.23 or 1,23.
+function localNumber(n, digits) {
+  return n.toLocaleString(appLocale(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
 // ---------------------------------------------------------------------------
@@ -218,7 +226,7 @@ function explainCentury(s, n = 1) {
   const k = mod(s.century / 100, 4);
   return `<p><strong>${n}. Century anchor:</strong> ${s.century / 100} mod 4 = ${k},
     and the cycle 2, 0, 5, 3 gives the ${s.century}s anchor
-    <strong>${s.anchor} (${DAYS_SUN_FIRST[s.anchor]})</strong>.</p>`;
+    <strong>${s.anchor} (${weekdayName(s.anchor)})</strong>.</p>`;
 }
 
 function explainYear(s, n = 2) {
@@ -226,7 +234,7 @@ function explainYear(s, n = 2) {
     &bull; ${s.YY} &divide; 12 = <strong>${s.a}</strong>, remainder <strong>${s.b}</strong>.<br>
     &bull; ${s.b} &divide; 4 = <strong>${s.c}</strong> (rounded down).<br>
     &bull; Year Doomsday: (${s.anchor} + ${s.a} + ${s.b} + ${s.c}) mod 7 =
-      <strong>${s.yearDoomsday} (${DAYS_SUN_FIRST[s.yearDoomsday]})</strong>.</p>`;
+      <strong>${s.yearDoomsday} (${weekdayName(s.yearDoomsday)})</strong>.</p>`;
 }
 
 function monthAnchorRule(year, month) {
@@ -234,19 +242,21 @@ function monthAnchorRule(year, month) {
   const leapNote = leap
     ? `${year} is a leap year`
     : `${year} is not a leap year`;
+  // Month names follow Settings (language and month style).
+  const m = (n) => monthName(n - 1);
   switch (month) {
     case 1:
-      return `January: the 3rd, or the 4th in leap years. ${leapNote}.`;
+      return `${m(1)}: the 3rd, or the 4th in leap years. ${leapNote}.`;
     case 2:
-      return `February: the last day, so the 28th, or the 29th in leap years. ${leapNote}.`;
+      return `${m(2)}: the last day, so the 28th, or the 29th in leap years. ${leapNote}.`;
     case 3:
-      return "March: Pi Day, the 14th.";
+      return `${m(3)}: Pi Day, the 14th.`;
     case 5:
     case 9:
-      return "May and September: “9-to-5”, so 9 May and 5 September.";
+      return `${m(5)} and ${m(9)}: “9-to-5”, so the 9th of ${m(5)} and the 5th of ${m(9)}.`;
     case 7:
     case 11:
-      return "July and November: “7-Eleven”, so 11 July and 7 November.";
+      return `${m(7)} and ${m(11)}: “7-Eleven”, so the 11th of ${m(7)} and the 7th of ${m(11)}.`;
     default:
       return "Even months: the same number as the month (4/4, 6/6, 8/8, 10/10, 12/12).";
   }
@@ -262,7 +272,7 @@ function explainMonth(s, n = 3) {
 function explainResult(s) {
   return `<p class="pt-2 border-t border-coal-800 text-base text-gray-300">
     <strong>Result:</strong> (${s.yearDoomsday} + ${s.dayDiff}) mod 7 =
-    <strong>${s.result} (${DAYS_SUN_FIRST[s.result]})</strong>.</p>`;
+    <strong>${s.result} (${weekdayName(s.result)})</strong>.</p>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -352,7 +362,7 @@ function explainYearOdd11(s, n = 2) {
     &bull; ${step(o.half, o.second)}.<br>
     &bull; ${o.second} mod 7 = ${o.rem}, and 7 &minus; ${o.rem} = <strong>${7 - o.rem}</strong>${o.offset === 7 - o.rem ? "" : " (= 0)"}.<br>
     &bull; Year Doomsday: (${s.anchor} + ${o.offset}) mod 7 =
-      <strong>${s.yearDoomsday} (${DAYS_SUN_FIRST[s.yearDoomsday]})</strong>.</p>`;
+      <strong>${s.yearDoomsday} (${weekdayName(s.yearDoomsday)})</strong>.</p>`;
 }
 
 function explainYearYY4(s, n = 2) {
@@ -362,7 +372,7 @@ function explainYearYY4(s, n = 2) {
     &bull; ${s.YY} + ${q} (${s.YY} &divide; 4, rounded down) = ${s.YY + q},
       and ${s.YY + q} mod 7 = <strong>${off}</strong>.<br>
     &bull; Year Doomsday: (${s.anchor} + ${off}) mod 7 =
-      <strong>${s.yearDoomsday} (${DAYS_SUN_FIRST[s.yearDoomsday]})</strong>.</p>`;
+      <strong>${s.yearDoomsday} (${weekdayName(s.yearDoomsday)})</strong>.</p>`;
 }
 
 function explainYearLookup(s, n = 2) {
@@ -371,7 +381,7 @@ function explainYearLookup(s, n = 2) {
     &bull; From memory: the year offset of ${pad2(s.YY)} is <strong>${off}</strong>
       (the Year Offset drill and the Cheat Sheet have the table).<br>
     &bull; Year Doomsday: (${s.anchor} + ${off}) mod 7 =
-      <strong>${s.yearDoomsday} (${DAYS_SUN_FIRST[s.yearDoomsday]})</strong>.</p>`;
+      <strong>${s.yearDoomsday} (${weekdayName(s.yearDoomsday)})</strong>.</p>`;
 }
 
 const yearStepFor = (yearMethod) =>
@@ -396,7 +406,7 @@ function explainCodesResult(s) {
   return `<p><strong>4. Day (D):</strong> ${s.day} mod 7 = <strong>${D}</strong>.</p>
     <p class="pt-2 border-t border-coal-800 text-base text-gray-300">
     <strong>Result:</strong> (Y + M + D) mod 7 = (${Y} + ${M} + ${D}) mod 7 =
-    <strong>${s.result} (${DAYS_SUN_FIRST[s.result]})</strong>.</p>`;
+    <strong>${s.result} (${weekdayName(s.result)})</strong>.</p>`;
 }
 
 // Year Doomsday of `year`, explained with methods.year.
@@ -461,14 +471,14 @@ function explainMonthZero(year, month, methods) {
     monthStep = `${explainMonthCode(year, month, 3)}
       <p class="pt-2 border-t border-coal-800 text-base text-gray-300">
       <strong>Result:</strong> (Y + M) mod 7 = (${s.yearDoomsday} + ${M}) mod 7 =
-      <strong>${zero} (${DAYS_SUN_FIRST[zero]})</strong>.</p>`;
+      <strong>${zero} (${weekdayName(zero)})</strong>.</p>`;
   } else {
     monthStep = `<p><strong>3. Month:</strong><br>
       &bull; ${monthAnchorRule(year, month)}<br>
       &bull; The 0th is ${s.monthAnchor} days before the ${ordinal(s.monthAnchor)}.</p>
       <p class="pt-2 border-t border-coal-800 text-base text-gray-300">
       <strong>Result:</strong> (${s.yearDoomsday} &minus; ${s.monthAnchor}) mod 7 =
-      <strong>${zero} (${DAYS_SUN_FIRST[zero]})</strong>.</p>`;
+      <strong>${zero} (${weekdayName(zero)})</strong>.</p>`;
   }
   return explainCentury(s, 1) + yearStepFor(methods.year)(s, 2) + monthStep;
 }
@@ -485,6 +495,8 @@ function monthItemKey(month, leap) {
   return month <= 2 ? `m:${month}${leap ? "L" : "C"}` : `m:${month}`;
 }
 
+// A month for the Month Code drill and stats: in the month style from
+// Settings, with Jan/Feb tagged leap or common.
 function monthItemLabel(month, leap) {
   return month <= 2 ? `${monthName(month - 1)} (${leap ? "leap" : "common"})` : monthName(month - 1);
 }
@@ -1271,7 +1283,7 @@ function rollingAverages(history) {
 function formatSeconds(ms) {
   if (ms === null) return "–";
   if (ms === Infinity) return "DNF";
-  return (ms / 1000).toFixed(2);
+  return localNumber(ms / 1000, 2);
 }
 
 function localDayKey(ms) {
@@ -1658,7 +1670,7 @@ async function applyBackup(parsed, mode) {
     return "";
   }
   const b = migrateBackup(parsed);
-  const when = b.exportedAt ? ` from ${new Date(b.exportedAt).toLocaleString("en-GB")}` : "";
+  const when = b.exportedAt ? ` from ${new Date(b.exportedAt).toLocaleString(appLocale())}` : "";
 
   if (mode === "merge") {
     const merged = [];
