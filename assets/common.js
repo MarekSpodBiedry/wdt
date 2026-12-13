@@ -38,9 +38,14 @@ const STORAGE_KEYS = {
 
 // Pages shown in the nav bar.
 const PAGES = [
-  { href: "index.html", label: "Trainer" },
-  { href: "century.html", label: "Century" },
-  { href: "year.html", label: "Year" },
+  { href: "index.html", label: "Full Date" },
+  { href: "century.html", label: "Century Anchor" },
+  { href: "year-offset.html", label: "Year Offset" },
+  { href: "year.html", label: "Year Doomsday" },
+  { href: "month-code.html", label: "Month Code" },
+  { href: "day-mod.html", label: "Day mod 7" },
+  { href: "month-zero.html", label: "Month's 0th Day" },
+  { href: "mental-math.html", label: "Mental Math" },
 ];
 
 // ---------------------------------------------------------------------------
@@ -373,6 +378,78 @@ function explainDate(date, method) {
   }
   const yearStep = method === "odd11" ? explainYearOdd11 : explainYear;
   return explainCentury(s, 1) + yearStep(s, 2) + explainMonth(s, 3) + explainResult(s);
+}
+
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+
+// Year offset of `yy` (0-99), explained with `method`.
+function explainYearOffset(yy, method) {
+  const off = yearOffset(yy);
+  const result = `<p class="pt-2 border-t border-coal-800 text-base text-gray-300">
+    <strong>Year offset of ${pad2(yy)}: ${off}</strong>.</p>`;
+  if (method === "odd11") {
+    const o = odd11Steps(yy);
+    const step = (x, next) => (x % 2 ? `${x} is odd, add 11: ${next}` : `${x} is even, keep it`);
+    return `<p>&bull; ${step(yy, o.first)}.<br>
+      &bull; Halve it: ${o.half}.<br>
+      &bull; ${step(o.half, o.second)}.<br>
+      &bull; ${o.second} mod 7 = ${o.rem}, and 7 &minus; ${o.rem} = ${7 - o.rem}${o.offset === 7 - o.rem ? "" : " (= 0)"}.</p>${result}`;
+  }
+  if (method === "codes") {
+    const q = Math.floor(yy / 4);
+    return `<p>&bull; ${yy} + ${q} (${yy} &divide; 4, rounded down) = ${yy + q}.<br>
+      &bull; ${yy + q} mod 7 = ${off}.</p>${result}`;
+  }
+  const a = Math.floor(yy / 12);
+  const b = yy % 12;
+  const c = Math.floor(b / 4);
+  return `<p>&bull; ${yy} &divide; 12 = ${a}, remainder ${b}.<br>
+    &bull; ${b} &divide; 4 = ${c} (rounded down).<br>
+    &bull; (${a} + ${b} + ${c}) mod 7 = ${off}.</p>${result}`;
+}
+
+// Weekday of the "0th" of a month (the day before the 1st), explained with
+// `method`. It equals (Y + M) mod 7.
+function explainMonthZero(year, month, method) {
+  const s = doomsdaySteps(makeDate(year, month - 1, 1));
+  const leap = isLeapYear(year);
+  const zero = makeDate(year, month - 1, 0).getUTCDay();
+  const yearStep =
+    method === "odd11" ? explainYearOdd11 : method === "codes" ? explainYearCodes : explainYear;
+  let monthStep;
+  if (method === "codes") {
+    const M = monthCode(month, leap);
+    monthStep = `${explainMonthCode(year, month, 3)}
+      <p class="pt-2 border-t border-coal-800 text-base text-gray-300">
+      <strong>Result:</strong> (Y + M) mod 7 = (${s.yearDoomsday} + ${M}) mod 7 =
+      <strong>${zero} (${DAYS_SUN_FIRST[zero]})</strong>.</p>`;
+  } else {
+    monthStep = `<p><strong>3. Month:</strong><br>
+      &bull; ${monthAnchorRule(year, month)}<br>
+      &bull; The 0th is ${s.monthAnchor} days before the ${ordinal(s.monthAnchor)}.</p>
+      <p class="pt-2 border-t border-coal-800 text-base text-gray-300">
+      <strong>Result:</strong> (${s.yearDoomsday} &minus; ${s.monthAnchor}) mod 7 =
+      <strong>${zero} (${DAYS_SUN_FIRST[zero]})</strong>.</p>`;
+  }
+  return explainCentury(s, 1) + yearStep(s, 2) + monthStep;
+}
+
+// The 14 month-code items: January and February have leap and common forms.
+// Keys: "m:3" for March, "m:1L" / "m:1C" for leap / common January.
+const MONTH_ITEMS = [
+  { month: 1, leap: true }, { month: 1, leap: false },
+  { month: 2, leap: true }, { month: 2, leap: false },
+  ...[3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((month) => ({ month, leap: false })),
+];
+
+function monthItemKey(month, leap) {
+  return month <= 2 ? `m:${month}${leap ? "L" : "C"}` : `m:${month}`;
+}
+
+function monthItemLabel(month, leap) {
+  return month <= 2 ? `${monthName(month - 1)} (${leap ? "leap" : "common"})` : monthName(month - 1);
 }
 
 // ---------------------------------------------------------------------------

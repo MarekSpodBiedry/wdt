@@ -8,7 +8,7 @@
 //   storageKey,        // localStorage key for this page's answer history
 //   exportName,        // file name prefix for Export JSON
 //   instructions,      // short line shown above the question
-//   answerType,        // "weekday" (7 buttons) or "number" (keypad)
+//   answerType,        // "weekday" (7 buttons), "residue" (buttons 0-6) or "number" (keypad)
 //   generate(range),   // returns a new question; range = { start, end }
 //   render(q),         // text shown for the question
 //   answer(q),         // correct answer: weekday 0-6 (Sunday = 0) or a number
@@ -97,23 +97,29 @@ function runDrill(cfg) {
   const correctBg = "bg-green-500 text-black hover:bg-green-600";
   const correctLightBg = "bg-green-300 text-black hover:bg-green-400";
   const wrongBg = "bg-red-500 text-black hover:bg-red-600";
-  const setBg = (btn, bg) => (btn.className = `${btnBase} ${bg}`);
+  const btnExtra = cfg.answerType === "residue" ? " font-mono text-lg" : "";
+  const setBg = (btn, bg) => (btn.className = `${btnBase}${btnExtra} ${bg}`);
 
-  let answerButtons = []; // weekday mode: index = Monday-first position
+  // Button mode ("weekday" or "residue"): one button per value 0-6.
+  let answerButtons = []; // in screen order
+  let buttonValues = []; // value of each button
   let numberDisplay = null; // number mode: shows typed digits / feedback
 
-  const weekdayValue = (i) => (i + 1) % 7; // Monday-first index -> Sunday = 0
-  const weekdayIndex = (v) => (v + 6) % 7;
+  const buttonFor = (v) => answerButtons[buttonValues.indexOf(v)];
 
-  function buildWeekdayAnswers() {
+  function buildButtonAnswers() {
+    const residue = cfg.answerType === "residue";
+    // Weekdays: Monday first, values Sunday = 0. Residues: 0 to 6.
+    const labels = residue ? ["0", "1", "2", "3", "4", "5", "6"] : DAYS_MON_FIRST;
+    buttonValues = residue ? [0, 1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5, 6, 0];
     answersEl.className =
       "grid grid-cols-2 sm:grid-cols-7 gap-3 justify-center max-w-3xl mx-auto";
-    answerButtons = DAYS_MON_FIRST.map((day, i) => {
+    answerButtons = labels.map((label, i) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.textContent = day;
+      btn.textContent = label;
       setBg(btn, idleBg);
-      btn.onclick = () => (state.finished ? advance() : submit(weekdayValue(i)));
+      btn.onclick = () => (state.finished ? advance() : submit(buttonValues[i]));
       answersEl.appendChild(btn);
       return btn;
     });
@@ -168,7 +174,7 @@ function runDrill(cfg) {
   }
 
   if (cfg.answerType === "number") buildNumberAnswers();
-  else buildWeekdayAnswers();
+  else buildButtonAnswers();
 
   // -------------------------------------------------------------------------
   // Rounds
@@ -231,11 +237,11 @@ function runDrill(cfg) {
         numberDisplay.appendChild(right);
       }
     } else {
-      const clicked = answerButtons[weekdayIndex(value)];
+      const clicked = buttonFor(value);
       if (isCorrect) setBg(clicked, correctBg);
       else {
         setBg(clicked, wrongBg);
-        setBg(answerButtons[weekdayIndex(correctValue)], correctLightBg);
+        setBg(buttonFor(correctValue), correctLightBg);
       }
     }
 
@@ -322,7 +328,9 @@ function runDrill(cfg) {
     ...(cfg.usesRange ? [panelItem("r", "Year Range", "range-panel")] : []),
   ]);
 
-  const weekdayKeys = { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 0, 0: 0 };
+  // Weekdays: 1 = Monday ... 7 or 0 = Sunday. Residues: the digit itself.
+  const digitValue = (d) =>
+    cfg.answerType === "residue" ? (d <= 6 ? d : null) : d <= 7 ? d % 7 : null;
 
   registerShortcuts({
     " ": (e) => {
@@ -337,7 +345,10 @@ function runDrill(cfg) {
     "*": (e) => {
       if (!/^[0-9]$/.test(e.key)) return;
       if (cfg.answerType === "number") typeDigit(e.key);
-      else if (!state.firstRound && !state.finished) submit(weekdayKeys[e.key]);
+      else if (!state.firstRound && !state.finished) {
+        const v = digitValue(Number(e.key));
+        if (v !== null) submit(v);
+      }
     },
   });
 
