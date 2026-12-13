@@ -20,9 +20,15 @@
 //   bucketSeconds,     // width of the stats chart's time buckets
 // })
 //
-// Returns { newRound }.
+// The drill starts once the answer store has loaded (whenStoreReady).
 
 function runDrill(cfg) {
+  whenStoreReady()
+    .catch((err) => console.error("Answer store failed to load", err))
+    .then(() => startDrill(cfg));
+}
+
+function startDrill(cfg) {
   const app = document.getElementById("app");
   app.className =
     "flex-1 flex items-center justify-center px-4 py-8 w-full";
@@ -356,7 +362,7 @@ function runDrill(cfg) {
 
   showStartScreen();
 
-  return { newRound };
+
 }
 
 function formatElapsed(ms) {

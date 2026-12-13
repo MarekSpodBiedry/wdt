@@ -58,9 +58,9 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 // Data
 // ---------------------------------------------------------------------------
 
-const allEntries = DRILLS.flatMap((drill) =>
-  loadHistory(drill.storageKey).map((e) => ({ ...e, drill })),
-);
+// Every drill's answers, tagged with their drill. Filled once the answer
+// store has loaded (see the end of this file).
+let allEntries = [];
 
 const RANGES = [
   { id: "all", label: "All time", days: null },
@@ -879,4 +879,9 @@ function renderAll() {
   }
 }
 
-renderAll();
+whenStoreReady()
+  .catch((err) => console.error("Answer store failed to load", err))
+  .then(() => {
+    allEntries = DRILLS.flatMap((drill) => loadHistory(drill.storageKey).map((e) => ({ ...e, drill })));
+    renderAll();
+  });

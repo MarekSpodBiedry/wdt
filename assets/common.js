@@ -601,29 +601,163 @@ function isValidHistoryEntry(e) {
   );
 }
 
-// Valid answers of one drill, each with an id.
-function loadHistory(key = STORAGE_KEYS.history) {
+// ---------------------------------------------------------------------------
+// Answer storage: IndexedDB, the browser's database. One record per answer,
+// so saving an answer writes only that answer, and space is a share of the
+// disk instead of localStorage's ~5 MB. Settings stay in localStorage.
+//
+// Records: { drill, id, seq, e } where `e` is the answer exactly as listed
+// above ANSWER_VERSION and `seq` keeps the order answers were saved in.
+// DB_VERSION is the database layout, separate from EXPORT_VERSION; changing
+// the layout bumps it and upgrades older databases in onupgradeneeded.
+//
+// Pages read answers synchronously (loadHistory) from a copy kept in memory,
+// filled once by whenStoreReady() before the page starts. If IndexedDB isn't
+// available (very old browser), answers stay in localStorage as before.
+//
+// Answers from older versions of the app, kept in localStorage, are moved
+// into the database the first time, then removed from localStorage.
+// ---------------------------------------------------------------------------
+
+const DB_NAME = "weekday-trainer";
+const DB_VERSION = 1;
+const historyCache = new Map(); // drill key -> answers, in saved order
+let answerDb = null; // null: localStorage mode
+let nextSeq = 1;
+let storeReadyPromise = null;
+let warnedStorageFull = false;
+
+function warnStorageFull() {
+  if (warnedStorageFull) return;
+  warnedStorageFull = true;
+  alert("The browser's storage for this site is full, so new answers aren't being saved. " +
+    "Export a backup, then delete answers you don't need.");
+}
+
+const idbRequest = (req) =>
+  new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+
+const idbDone = (tx) =>
+  new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+
+function openAnswerDb() {
+  const req = indexedDB.open(DB_NAME, DB_VERSION);
+  req.onupgradeneeded = () => {
+    const db = req.result;
+    if (!db.objectStoreNames.contains("answers")) {
+      const store = db.createObjectStore("answers", { keyPath: ["drill", "id"] });
+      store.createIndex("drill", "drill");
+    }
+  };
+  return idbRequest(req);
+}
+
+const readLocalAnswers = (key) => {
   try {
     const data = JSON.parse(localStorage.getItem(key));
     return Array.isArray(data) ? data.filter(isValidHistoryEntry).map(withId) : [];
   } catch (_) {
     return [];
   }
+};
+
+// Opens the database, moves old localStorage answers in, loads everything
+// into memory and asks the browser to keep the data. Safe to call many
+// times; pages wait for it before they start.
+function whenStoreReady() {
+  if (!storeReadyPromise) storeReadyPromise = initStore();
+  return storeReadyPromise;
 }
 
-let warnedStorageFull = false;
-
-function saveHistory(history, key = STORAGE_KEYS.history) {
-  try {
-    localStorage.setItem(key, JSON.stringify(history));
-  } catch (_) {
-    // Browsers keep about 5 MB per site; a full store refuses to save.
-    if (!warnedStorageFull) {
-      warnedStorageFull = true;
-      alert("The browser's storage for this site is full, so new answers aren't being saved. " +
-        "Export a backup, then delete answers you don't need.");
-    }
+async function initStore() {
+  // Ask the browser not to clear this site's data on its own (Safari clears
+  // sites not visited for 7 days; others clear when space runs low).
+  if (navigator.storage && navigator.storage.persist) {
+    navigator.storage.persisted().then((on) => on || navigator.storage.persist()).catch(() => {});
   }
+
+  if (typeof indexedDB === "undefined") return; // localStorage mode
+  try {
+    answerDb = await openAnswerDb();
+  } catch (_) {
+    answerDb = null; // e.g. blocked by the browser: keep localStorage
+    return;
+  }
+
+  const records = await idbRequest(answerDb.transaction("answers").objectStore("answers").getAll());
+  records.sort((a, b) => a.seq - b.seq);
+  for (const key of DRILL_HISTORY_KEYS) historyCache.set(key, []);
+  for (const r of records) {
+    nextSeq = Math.max(nextSeq, r.seq + 1);
+    if (historyCache.has(r.drill) && isValidHistoryEntry(r.e)) historyCache.get(r.drill).push(r.e);
+  }
+
+  // Move answers from older versions (localStorage) in once, after the
+  // database's own; answers already there (same id) aren't added twice.
+  const moving = DRILL_HISTORY_KEYS.filter((key) => localStorage.getItem(key) !== null);
+  if (moving.length) {
+    const tx = answerDb.transaction("answers", "readwrite");
+    const store = tx.objectStore("answers");
+    for (const key of moving) {
+      const have = new Set(historyCache.get(key).map((e) => e.id));
+      for (const e of readLocalAnswers(key)) {
+        if (have.has(e.id)) continue;
+        store.put({ drill: key, id: e.id, seq: nextSeq++, e });
+        historyCache.get(key).push(e);
+      }
+    }
+    await idbDone(tx);
+    for (const key of moving) localStorage.removeItem(key);
+  }
+}
+
+// Answers of one drill (a copy), each with an id. Pages call this after
+// whenStoreReady(); in localStorage mode it reads localStorage directly.
+function loadHistory(key = STORAGE_KEYS.history) {
+  if (!answerDb) return readLocalAnswers(key);
+  return (historyCache.get(key) || []).slice();
+}
+
+// Saves one new answer at the end of a drill's history.
+function appendAnswer(key, entry) {
+  if (!answerDb) return saveLocal(key, [...readLocalAnswers(key), entry]);
+  historyCache.get(key).push(entry);
+  const tx = answerDb.transaction("answers", "readwrite");
+  tx.objectStore("answers").put({ drill: key, id: entry.id, seq: nextSeq++, e: entry });
+  return idbDone(tx).catch(warnStorageFull);
+}
+
+// Replaces a drill's whole history (import, merge, delete).
+async function saveHistory(history, key = STORAGE_KEYS.history) {
+  const list = history.map(withId);
+  if (!answerDb) return saveLocal(key, list);
+  historyCache.set(key, list.slice());
+  const tx = answerDb.transaction("answers", "readwrite");
+  const store = tx.objectStore("answers");
+  store.delete(IDBKeyRange.bound([key], [key, []]));
+  for (const e of list) store.put({ drill: key, id: e.id, seq: nextSeq++, e });
+  try {
+    await idbDone(tx);
+  } catch (_) {
+    warnStorageFull();
+  }
+}
+
+function saveLocal(key, list) {
+  try {
+    if (list.length) localStorage.setItem(key, JSON.stringify(list));
+    else localStorage.removeItem(key);
+  } catch (_) {
+    warnStorageFull();
+  }
+  return Promise.resolve();
 }
 
 // ---------------------------------------------------------------------------
@@ -1425,12 +1559,16 @@ const MIN_IMPORT_VERSION = 2;
 const TEXT_PREFIX = "WDT:";
 const appStorageKeys = () => Object.keys(localStorage).filter((k) => k.startsWith("doomsday_"));
 
-// The backup object. Drill histories go through loadHistory, so every answer
-// has its id.
+// The backup object: settings from localStorage, answers from the answer
+// store (each with its id), one JSON string per key either way.
 function makeBackup() {
   const data = {};
-  for (const k of appStorageKeys().sort()) {
-    data[k] = DRILL_HISTORY_KEYS.includes(k) ? JSON.stringify(loadHistory(k)) : localStorage.getItem(k);
+  for (const k of appStorageKeys()) {
+    if (!DRILL_HISTORY_KEYS.includes(k)) data[k] = localStorage.getItem(k);
+  }
+  for (const k of DRILL_HISTORY_KEYS) {
+    const list = loadHistory(k);
+    if (list.length) data[k] = JSON.stringify(list);
   }
   return {
     app: BACKUP_APP,
@@ -1511,9 +1649,9 @@ function backupAnswers(b, key) {
 
 // Applies a backup after asking. mode "replace": every answer and setting
 // becomes the backup's. mode "merge": answers the device doesn't have yet are
-// added (matched by id), sorted by time; settings stay. Returns a message
-// when something changed, or "" when nothing did.
-function applyBackup(parsed, mode) {
+// added (matched by id), sorted by time; settings stay. Resolves to a
+// message when something changed (after it's saved), or "" when nothing did.
+async function applyBackup(parsed, mode) {
   const error = backupError(parsed);
   if (error) {
     alert(`Import failed: ${error}`);
@@ -1541,30 +1679,28 @@ function applyBackup(parsed, mode) {
       return "";
     }
     if (!confirm(`Add ${added} answers from the backup${when} to yours? Your settings stay as they are.`)) return "";
-    for (const [key, list] of merged) saveHistory(list, key);
+    for (const [key, list] of merged) await saveHistory(list, key);
     return `Merged: ${added} answers added.`;
   }
 
-  let answers = 0;
-  const entries = Object.entries(b.data)
-    .filter(([k, v]) => k.startsWith("doomsday_") && typeof v === "string")
-    .map(([k, v]) => {
-      if (!DRILL_HISTORY_KEYS.includes(k)) return [k, v];
-      const list = backupAnswers(b, k);
-      answers += list.length;
-      return [k, JSON.stringify(list)];
-    });
+  const settings = Object.entries(b.data).filter(
+    ([k, v]) => k.startsWith("doomsday_") && typeof v === "string" && !DRILL_HISTORY_KEYS.includes(k),
+  );
+  const histories = DRILL_HISTORY_KEYS.map((k) => [k, backupAnswers(b, k)]);
+  const answers = histories.reduce((n, [, list]) => n + list.length, 0);
   if (!confirm(`Replace all your answers and settings with the backup${when}?\nIt has ${answers} answers. Everything saved now is replaced.`)) {
     return "";
   }
   for (const k of appStorageKeys()) localStorage.removeItem(k);
-  for (const [k, v] of entries) localStorage.setItem(k, v);
+  for (const [k, v] of settings) localStorage.setItem(k, v);
+  for (const [k, list] of histories) await saveHistory(list, k);
   return `Imported the backup: ${answers} answers and all settings.`;
 }
 
 // Deletes the answers of one drill (its storage key) or of every drill
-// (null), after asking. Settings stay. Returns true if anything was deleted.
-function deleteAnswers(storageKey) {
+// (null), after asking. Settings stay. Resolves to true if anything was
+// deleted (after it's saved).
+async function deleteAnswers(storageKey) {
   const drill = DRILLS.find((d) => d.storageKey === storageKey);
   const keys = drill ? [drill.storageKey] : DRILL_HISTORY_KEYS;
   const count = keys.reduce((n, k) => n + loadHistory(k).length, 0);
@@ -1573,7 +1709,7 @@ function deleteAnswers(storageKey) {
     return false;
   }
   for (const k of keys) {
-    localStorage.removeItem(k);
+    await saveHistory([], k);
     localStorage.removeItem(`${k}_weak`);
   }
   return true;
@@ -1650,7 +1786,7 @@ function createDataControls(container, { drillKey, drillLabel = "this drill" }) 
       alert("Import failed: that isn't a backup file or backup text.");
       return;
     }
-    finish(applyBackup(parsed, mode));
+    applyBackup(parsed, mode).then(finish);
   };
 
   // Export.
@@ -1724,8 +1860,8 @@ function createDataControls(container, { drillKey, drillLabel = "this drill" }) 
     delThis.textContent = `${drill ? drill.label : drillLabel}'s answers`;
   };
   refreshDelete();
-  delThis.onclick = () => deleteAnswers(drillKey()) && location.reload();
-  $("[data-delete-all]").onclick = () => deleteAnswers(null) && location.reload();
+  delThis.onclick = () => deleteAnswers(drillKey()).then((done) => done && location.reload());
+  $("[data-delete-all]").onclick = () => deleteAnswers(null).then((done) => done && location.reload());
   return { refresh: refreshDelete };
 }
 
@@ -1793,11 +1929,10 @@ function createStatsPanel(parent, storageKey, { bucketSeconds = 3 } = {}) {
     <div data-data class="pt-4 border-t border-coal-800"></div>`;
 
   const $ = (sel) => body.querySelector(sel);
-  const save = () => saveHistory(stats.history, storageKey);
-
+  // Saves only the new answer, not the whole history.
   stats.add = (entry) => {
     stats.history.push(entry);
-    save();
+    appendAnswer(storageKey, entry);
     if (Panels.isOpen(id)) stats.render();
   };
 
