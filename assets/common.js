@@ -1278,9 +1278,111 @@ function weakDate(range, weightOf) {
   return makeDate(year, month - 1, day);
 }
 
+// ---------------------------------------------------------------------------
+// Backup: one file with every drill's answers and every setting, which is
+// every saved key starting with "doomsday_". Older one-drill exports (a plain
+// list of answers) still import, into one drill.
+// ---------------------------------------------------------------------------
+
+const BACKUP_APP = "weekday-trainer";
+const appStorageKeys = () => Object.keys(localStorage).filter((k) => k.startsWith("doomsday_"));
+
+function exportBackup() {
+  const data = {};
+  for (const k of appStorageKeys().sort()) data[k] = localStorage.getItem(k);
+  const backup = { app: BACKUP_APP, version: 1, exportedAt: new Date().toISOString(), data };
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `weekday-trainer-backup_${localDayKey(Date.now())}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+// Imports a file after asking. A backup replaces every answer and setting.
+// A plain list of answers goes into the drill `pageKey` (null: no drill to
+// put it in). Calls onDone(message) after a change.
+function importFile(file, pageKey, onDone) {
+  const reader = new FileReader();
+  reader.onerror = () => alert("Import failed: the file couldn't be read.");
+  reader.onload = (e) => {
+    let parsed;
+    try {
+      parsed = JSON.parse(e.target.result);
+    } catch (_) {
+      alert("Import failed: the file isn't valid JSON.");
+      return;
+    }
+
+    if (Array.isArray(parsed)) {
+      if (!pageKey) {
+        alert("This file holds one drill's answers. Pick that drill in the drill filter, then import it again.");
+        return;
+      }
+      const valid = parsed.filter(isValidHistoryEntry);
+      const skipped = parsed.length - valid.length;
+      if (parsed.length > 0 && !valid.length) {
+        alert("Import failed: none of the entries in the file look like answers.");
+        return;
+      }
+      const label = (DRILLS.find((d) => d.storageKey === pageKey) || {}).label || pageKey;
+      const question =
+        `Replace your ${loadHistory(pageKey).length} ${label} answers with ${valid.length} from the file?` +
+        (skipped ? `\n${skipped} invalid entries will be skipped.` : "");
+      if (!confirm(question)) return;
+      saveHistory(valid, pageKey);
+      onDone(`Imported ${valid.length} answers into ${label}.`);
+      return;
+    }
+
+    if (!parsed || parsed.app !== BACKUP_APP || !parsed.data || typeof parsed.data !== "object") {
+      alert("Import failed: this isn't a Weekday Trainer backup or a list of answers.");
+      return;
+    }
+    let answers = 0;
+    const entries = Object.entries(parsed.data)
+      .filter(([k, v]) => k.startsWith("doomsday_") && typeof v === "string")
+      .map(([k, v]) => {
+        if (!DRILL_HISTORY_KEYS.includes(k)) return [k, v];
+        let list = [];
+        try {
+          list = JSON.parse(v);
+        } catch (_) {}
+        const valid = Array.isArray(list) ? list.filter(isValidHistoryEntry) : [];
+        answers += valid.length;
+        return [k, JSON.stringify(valid)];
+      });
+    const when = parsed.exportedAt ? ` from ${new Date(parsed.exportedAt).toLocaleString("en-GB")}` : "";
+    const question =
+      `Replace all your answers and settings with the backup${when}?\n` +
+      `It has ${answers} answers. Everything saved now is replaced.`;
+    if (!confirm(question)) return;
+    for (const k of appStorageKeys()) localStorage.removeItem(k);
+    for (const [k, v] of entries) localStorage.setItem(k, v);
+    onDone(`Imported the backup: ${answers} answers and all settings.`);
+  };
+  reader.readAsText(file);
+}
+
+// Wires an Import button to a hidden file input. After an import the page
+// reloads, so every chart, setting and toggle shows the new data.
+function bindImport(button, fileInput, pageKeyOf) {
+  button.onclick = () => fileInput.click();
+  fileInput.onchange = () => {
+    const file = fileInput.files[0];
+    fileInput.value = ""; // allow importing the same file again
+    if (!file) return;
+    importFile(file, pageKeyOf(), (message) => {
+      alert(message);
+      location.reload();
+    });
+  };
+}
+
 // Stats panel for one history list. Returns { history, add(entry), render, averages }.
 // The breakdown has a tab for each question part found in the answers.
-function createStatsPanel(parent, storageKey, { exportName, bucketSeconds = 3 } = {}) {
+function createStatsPanel(parent, storageKey, { bucketSeconds = 3 } = {}) {
   const groups = DIMENSIONS.map((d) => ({ label: d.label, keyOf: (e) => entryKey(e, d.id) }));
   const id = "stats-panel";
   const stats = { history: loadHistory(storageKey) };
@@ -1343,8 +1445,8 @@ function createStatsPanel(parent, storageKey, { exportName, bucketSeconds = 3 } 
     </div>
     <div class="flex flex-wrap gap-2 pt-2 border-t border-coal-800 justify-between items-center">
       <div class="flex gap-2">
-        <button type="button" data-export class="${smallBtn}">Export JSON</button>
-        <button type="button" data-import class="${smallBtn}">Import JSON</button>
+        <button type="button" data-export class="${smallBtn}" title="One file with every drill's answers and every setting">Export backup</button>
+        <button type="button" data-import class="${smallBtn}" title="A backup, or an older one-drill export for this drill">Import</button>
         <input type="file" accept=".json,application/json" class="hidden" />
       </div>
       <button type="button" data-reset class="px-3 py-1.5 bg-red-950/40 text-red-400 hover:bg-red-900/40 border border-red-900/50 text-xs rounded-lg font-medium transition">Delete History</button>
@@ -1444,56 +1546,8 @@ function createStatsPanel(parent, storageKey, { exportName, bucketSeconds = 3 } 
     drawHistogram(svg, correct, bucketSeconds);
   };
 
-  $("[data-export]").onclick = () => {
-    const blob = new Blob([JSON.stringify(stats.history, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${exportName || storageKey}_${new Date().toISOString().split("T")[0]}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-  };
-
-  const fileInput = $('input[type="file"]');
-  $("[data-import]").onclick = () => fileInput.click();
-  fileInput.onchange = () => {
-    const file = fileInput.files[0];
-    fileInput.value = ""; // allow importing the same file again
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      let parsed;
-      try {
-        parsed = JSON.parse(e.target.result);
-      } catch (_) {
-        alert("Import failed: the file isn't valid JSON.");
-        return;
-      }
-      if (!Array.isArray(parsed)) {
-        alert("Import failed: expected a list of answers, like the files Export JSON creates.");
-        return;
-      }
-      const valid = parsed.filter(isValidHistoryEntry);
-      const skipped = parsed.length - valid.length;
-      if (parsed.length > 0 && valid.length === 0) {
-        alert("Import failed: none of the entries in the file look like answers.");
-        return;
-      }
-      const question =
-        `Replace your current ${stats.history.length} answers with ${valid.length} from the file?` +
-        (skipped ? `\n${skipped} invalid entries will be skipped.` : "");
-      if (!confirm(question)) return;
-      stats.history = valid;
-      save();
-      stats.render();
-      if (stats.onChange) stats.onChange();
-      alert(`Imported ${valid.length} answers.`);
-    };
-    reader.onerror = () => alert("Import failed: the file couldn't be read.");
-    reader.readAsText(file);
-  };
+  $("[data-export]").onclick = exportBackup;
+  bindImport($("[data-import]"), $('input[type="file"]'), () => storageKey);
 
   $("[data-reset]").onclick = () => {
     if (confirm("Delete all your saved answers on this page? This can't be undone.")) {

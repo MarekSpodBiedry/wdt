@@ -264,12 +264,26 @@ drillSelect.onchange = () => {
   history.replaceState(null, "", filter.drill === "all" ? location.pathname : `?drill=${filter.drill}`);
   renderAll();
 };
+// Backup: the same Export / Import as every drill's Stats panel. An older
+// one-drill file goes into the drill picked in the filter.
+const backup = document.createElement("div");
+backup.className = "flex gap-2 ml-auto";
+backup.innerHTML = `
+  <button type="button" data-export class="px-3 py-2 bg-coal-900 border border-coal-700 hover:bg-coal-800 text-xs text-gray-300 rounded-xl font-medium transition" title="One file with every drill's answers and every setting">Export backup</button>
+  <button type="button" data-import class="px-3 py-2 bg-coal-900 border border-coal-700 hover:bg-coal-800 text-xs text-gray-300 rounded-xl font-medium transition" title="A backup, or an older one-drill export">Import</button>
+  <input type="file" accept=".json,application/json" class="hidden" />`;
+backup.querySelector("[data-export]").onclick = exportBackup;
+bindImport(backup.querySelector("[data-import]"), backup.querySelector("input"), () =>
+  filter.drill === "all" ? null : filter.drill,
+);
+
 $("[data-filters]").append(
   drillSelect,
   segmented(RANGES, filter.range, (id) => {
     filter.range = id;
     renderAll();
   }),
+  backup,
 );
 
 const METRICS = [

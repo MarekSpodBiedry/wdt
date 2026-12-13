@@ -2,7 +2,6 @@
 
 runDrill({
   storageKey: "doomsday_drill_monthcode",
-  exportName: "doomsday_month_code",
   instructions: "Month code: weekday offset of the 0th",
   answerType: "residue",
   bucketSeconds: 1,

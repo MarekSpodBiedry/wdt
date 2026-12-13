@@ -7,7 +7,6 @@
 //
 // runDrill({
 //   storageKey,        // localStorage key for this page's answer history
-//   exportName,        // file name prefix for Export JSON
 //   instructions,      // short line shown above the question
 //   answerType,        // "weekday" (Monday-Sunday) or "residue" (0-6)
 //   generate(range),   // returns a new question; range = { start, end }
@@ -62,7 +61,6 @@ function runDrill(cfg) {
   renderNav();
 
   const stats = createStatsPanel(panelsEl, cfg.storageKey, {
-    exportName: cfg.exportName,
     bucketSeconds: cfg.bucketSeconds,
   });
 

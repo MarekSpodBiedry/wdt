@@ -2,7 +2,6 @@
 
 runDrill({
   storageKey: "doomsday_drill_year",
-  exportName: "doomsday_year",
   instructions: "What is this year's Doomsday?",
   answerType: "weekday",
   generate: (range) => randomInt(range.start, range.end),

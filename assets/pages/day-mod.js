@@ -2,7 +2,6 @@
 
 runDrill({
   storageKey: "doomsday_drill_daymod",
-  exportName: "doomsday_day_mod",
   instructions: "Day of the month, mod 7",
   answerType: "residue",
   bucketSeconds: 1,

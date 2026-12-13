@@ -36,7 +36,6 @@ const modLine = (n) =>
 
 runDrill({
   storageKey: "doomsday_drill_mod7",
-  exportName: "doomsday_mod7",
   instructions: "Work out the total, then mod 7",
   answerType: "residue",
   bucketSeconds: 1,

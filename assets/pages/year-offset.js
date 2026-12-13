@@ -2,7 +2,6 @@
 
 runDrill({
   storageKey: "doomsday_drill_yearoffset",
-  exportName: "doomsday_year_offset",
   instructions: "Year offset: (YY + YY ÷ 4) mod 7",
   answerType: "residue",
   bucketSeconds: 1,

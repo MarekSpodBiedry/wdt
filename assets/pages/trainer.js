@@ -2,7 +2,6 @@
 
 runDrill({
   storageKey: STORAGE_KEYS.history,
-  exportName: "doomsday_stats",
   instructions: "What day of the week is it?",
   answerType: "weekday",
   generate: (range) => randomDateInRange(range.start, range.end),

@@ -2,7 +2,6 @@
 
 runDrill({
   storageKey: "doomsday_drill_century",
-  exportName: "doomsday_century",
   instructions: "What is this century's anchor day?",
   answerType: "weekday",
   bucketSeconds: 1,

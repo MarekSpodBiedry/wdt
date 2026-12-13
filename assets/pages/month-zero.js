@@ -2,7 +2,6 @@
 
 runDrill({
   storageKey: "doomsday_drill_monthzero",
-  exportName: "doomsday_month_zero",
   instructions: "What weekday is the 0th of this month?",
   answerType: "weekday",
   methods: "date",
