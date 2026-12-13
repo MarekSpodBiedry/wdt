@@ -19,6 +19,7 @@
 //   usesRange,         // show the Year Range panel (key R)
 //   toolbar,           // extra toolbar items, see createToolbar()
 //   bucketSeconds,     // width of the stats chart's time buckets
+//   statsGroups,       // optional breakdown tabs, see createStatsPanel()
 // })
 //
 // Returns { newRound, rerender }.
@@ -33,6 +34,7 @@ function runDrill(cfg) {
         <div data-instructions class="text-xs uppercase tracking-wider text-gray-500"></div>
         <div data-prompt class="text-4xl sm:text-5xl font-semibold tracking-tight min-h-[3.5rem]"></div>
         <div data-timer class="text-sm font-mono text-gray-500 h-5"></div>
+        <div data-live class="text-xs font-mono text-gray-600 h-4"></div>
       </div>
       <div data-answers></div>
       <div id="toolbar"></div>
@@ -67,7 +69,17 @@ function runDrill(cfg) {
   const stats = createStatsPanel(panelsEl, cfg.storageKey, {
     exportName: cfg.exportName,
     bucketSeconds: cfg.bucketSeconds,
+    ...(cfg.statsGroups ? { groups: cfg.statsGroups } : {}),
   });
+
+  // Current ao5 / ao12, shown small under the timer like a cubing timer.
+  const liveEl = $("[data-live]");
+  function showLiveAverages() {
+    const avg = stats.averages();
+    liveEl.textContent = `ao5 ${formatSeconds(avg[5].current)} · ao12 ${formatSeconds(avg[12].current)}`;
+  }
+  showLiveAverages();
+  stats.onChange = showLiveAverages; // after import or delete
 
   let range = loadYearRange();
   if (cfg.usesRange) {
@@ -254,6 +266,7 @@ function runDrill(cfg) {
       at: Date.now(),
       mode: state.mode,
     });
+    showLiveAverages();
 
     if (document.activeElement) document.activeElement.blur();
     state.finished = true;

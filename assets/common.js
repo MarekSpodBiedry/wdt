@@ -737,8 +737,134 @@ function createRangePanel(parent, onApply) {
   );
 }
 
-// Stats panel for one history list. Returns { history, add(entry), render }.
-function createStatsPanel(parent, storageKey, { exportName, bucketSeconds = 3 } = {}) {
+// ---------------------------------------------------------------------------
+// Statistics: cubing-style rolling averages, daily trend, per-item breakdown.
+// ---------------------------------------------------------------------------
+
+// aoN drops the `trim` best and `trim` worst; a wrong answer is a DNF (the
+// worst time). More than `trim` DNFs make the average a DNF.
+const AVERAGES = [
+  { n: 5, trim: 1 },
+  { n: 12, trim: 1 },
+  { n: 100, trim: 5 },
+];
+
+// Weak-spot practice doesn't count toward averages.
+function isBenchmarkEntry(e) {
+  return e.mode === undefined || e.mode === "random";
+}
+
+function averageOf(values, trim) {
+  const sorted = [...values].sort((a, b) => a - b);
+  if (sorted.filter((v) => v === Infinity).length > trim) return Infinity;
+  const kept = sorted.slice(trim, sorted.length - trim);
+  return kept.reduce((sum, v) => sum + v, 0) / kept.length;
+}
+
+// Returns { 5: {current, best}, 12: ..., 100: ..., pb }. Values are ms,
+// Infinity for DNF, null when there aren't enough answers yet.
+function rollingAverages(history) {
+  const values = history.filter(isBenchmarkEntry).map((e) => (e.correct ? e.time : Infinity));
+  const out = {};
+  for (const { n, trim } of AVERAGES) {
+    if (values.length < n) {
+      out[n] = { current: null, best: null };
+      continue;
+    }
+    let best = Infinity;
+    for (let end = n; end <= values.length; end++) {
+      best = Math.min(best, averageOf(values.slice(end - n, end), trim));
+    }
+    out[n] = { current: averageOf(values.slice(-n), trim), best };
+  }
+  const pb = values.reduce((min, v) => Math.min(min, v), Infinity);
+  out.pb = pb === Infinity ? null : pb;
+  return out;
+}
+
+function formatSeconds(ms) {
+  if (ms === null) return "–";
+  if (ms === Infinity) return "DNF";
+  return (ms / 1000).toFixed(2);
+}
+
+function localDayKey(ms) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+// One point per day with answers that have a timestamp:
+// { day, mean (ms, correct answers only, or null), accuracy (0-1) }.
+function dailyTrend(history) {
+  const days = new Map();
+  for (const e of history) {
+    if (e.at === undefined) continue;
+    const key = localDayKey(e.at);
+    if (!days.has(key)) days.set(key, []);
+    days.get(key).push(e);
+  }
+  return [...days.keys()].sort().map((day) => {
+    const list = days.get(day);
+    const correct = list.filter((e) => e.correct);
+    return {
+      day,
+      mean: correct.length ? correct.reduce((s, e) => s + e.time, 0) / correct.length : null,
+      accuracy: correct.length / list.length,
+    };
+  });
+}
+
+// Readable name for an item key ("yy:37", "m:1L", "c:1900", "d:24", "op:add").
+function itemLabel(key) {
+  const [kind, value] = key.split(":");
+  if (kind === "yy") return `YY ${value}`;
+  if (kind === "c") return `${value}s`;
+  if (kind === "d") return `Day ${value}`;
+  if (kind === "m") {
+    const month = parseInt(value, 10);
+    return value.endsWith("L") || value.endsWith("C")
+      ? monthItemLabel(month, value.endsWith("L"))
+      : monthName(month - 1);
+  }
+  if (kind === "op") {
+    const names = { add: "Addition", sub: "Subtraction", mul: "Multiplication", div: "Division",
+      mod: "mod 7", sum7: "Sum mod 7", combo: "Combined" };
+    return names[value] || value;
+  }
+  return key;
+}
+
+// Per item: count, accuracy, and mean time of its last 5 correct answers.
+// Slowest first; items with no correct answer yet come first.
+function breakdownRows(history, keyOf) {
+  const groups = new Map();
+  for (const e of history) {
+    const key = keyOf(e);
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(e);
+  }
+  const rows = [...groups].map(([key, list]) => {
+    const recent = list.filter((e) => e.correct).slice(-5);
+    return {
+      key,
+      count: list.length,
+      accuracy: list.filter((e) => e.correct).length / list.length,
+      recent: recent.length ? recent.reduce((s, e) => s + e.time, 0) / recent.length : null,
+    };
+  });
+  const sortValue = (r) => (r.recent === null ? Infinity : r.recent);
+  return rows.sort((a, b) => sortValue(b) - sortValue(a));
+}
+
+// Stats panel for one history list. Returns { history, add(entry), render, averages }.
+// `groups`: breakdown tabs, [{ label, keyOf(entry) }]; by default entries
+// are grouped by their saved `item`.
+function createStatsPanel(
+  parent,
+  storageKey,
+  { exportName, bucketSeconds = 3, groups = [{ label: "Item", keyOf: (e) => e.item }] } = {},
+) {
   const id = "stats-panel";
   const stats = { history: loadHistory(storageKey) };
   const body = createPanel(parent, id, "Statistics", {
@@ -753,9 +879,48 @@ function createStatsPanel(parent, storageKey, { exportName, bucketSeconds = 3 } 
     </div>`;
   const smallBtn =
     "px-3 py-1.5 bg-coal-800 hover:bg-coal-700 text-xs rounded-lg font-medium transition";
+  const avgRows = AVERAGES.map(
+    ({ n }) => `<tr class="border-t border-coal-800">
+      <td class="py-1.5 px-3 text-gray-400">ao${n}</td>
+      <td data-avg="${n}-current" class="py-1.5 px-3 text-gray-200"></td>
+      <td data-avg="${n}-best" class="py-1.5 px-3 text-gray-200"></td></tr>`,
+  ).join("");
   body.innerHTML = `
     <div class="grid grid-cols-3 gap-3 text-center">
-      ${tile("Answers", "total")}${tile("Avg. Time (correct)", "avg")}${tile("Accuracy", "accuracy")}
+      ${tile("Answers", "total")}${tile("Accuracy", "accuracy")}${tile("Best Single", "pb")}
+    </div>
+    <div>
+      <h3 class="text-sm font-semibold text-gray-400 mb-2">Averages (seconds; a wrong answer is a DNF)</h3>
+      <table class="w-full text-sm font-mono bg-coal-950 rounded-xl border border-coal-800 text-left">
+        <thead><tr class="text-xs text-gray-500 uppercase font-sans">
+          <th class="py-1.5 px-3 font-medium"></th>
+          <th class="py-1.5 px-3 font-medium">Current</th>
+          <th class="py-1.5 px-3 font-medium">Best</th></tr></thead>
+        <tbody>${avgRows}</tbody>
+      </table>
+      <p class="text-xs text-gray-600 mt-1">ao5 and ao12 drop the best and worst answer, ao100 the best and worst 5. Weak-spot practice isn't counted.</p>
+    </div>
+    <div data-trend-box class="hidden">
+      <h3 class="text-sm font-semibold text-gray-400 mb-2">Progress by Day
+        <span class="font-normal text-gray-600">· <span class="text-emerald-400">mean time</span> · <span class="text-gray-400">accuracy</span></span></h3>
+      <div class="bg-coal-950 p-4 rounded-xl border border-coal-800 h-44">
+        <svg data-trend class="w-full h-full"></svg>
+      </div>
+    </div>
+    <div data-breakdown-box class="hidden">
+      <div class="flex flex-wrap justify-between items-center gap-2 mb-2">
+        <h3 class="text-sm font-semibold text-gray-400">Slowest Items</h3>
+        <div data-breakdown-tabs class="flex gap-1"></div>
+      </div>
+      <table class="w-full text-sm bg-coal-950 rounded-xl border border-coal-800 text-left">
+        <thead><tr class="text-xs text-gray-500 uppercase">
+          <th class="py-1.5 px-3 font-medium">Item</th>
+          <th class="py-1.5 px-3 font-medium text-right">Answers</th>
+          <th class="py-1.5 px-3 font-medium text-right">Accuracy</th>
+          <th class="py-1.5 px-3 font-medium text-right">Last 5 correct</th></tr></thead>
+        <tbody data-breakdown></tbody>
+      </table>
+      <button type="button" data-show-all class="mt-2 text-xs text-gray-500 hover:text-gray-300"></button>
     </div>
     <div>
       <h3 class="text-sm font-semibold text-gray-400 mb-2">Time Distribution (correct answers)</h3>
@@ -782,16 +947,86 @@ function createStatsPanel(parent, storageKey, { exportName, bucketSeconds = 3 } 
     if (Panels.isOpen(id)) stats.render();
   };
 
+  stats.averages = () => rollingAverages(stats.history);
+
+  let groupIndex = 0;
+  let showAll = false;
+
+  function renderBreakdown() {
+    const box = $("[data-breakdown-box]");
+    const usable = groups.filter((g) => stats.history.some((e) => g.keyOf(e)));
+    box.classList.toggle("hidden", usable.length === 0);
+    if (!usable.length) return;
+    if (groupIndex >= usable.length) groupIndex = 0;
+
+    const tabs = $("[data-breakdown-tabs]");
+    tabs.innerHTML = "";
+    if (usable.length > 1) {
+      usable.forEach((g, i) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = g.label;
+        btn.className =
+          "px-2 py-1 rounded-lg text-xs font-medium transition " +
+          (i === groupIndex ? "bg-emerald-500 text-black" : "bg-coal-800 text-gray-400 hover:text-gray-200");
+        btn.onclick = () => {
+          groupIndex = i;
+          renderBreakdown();
+        };
+        tabs.appendChild(btn);
+      });
+    }
+
+    const rows = breakdownRows(stats.history, usable[groupIndex].keyOf);
+    const shown = showAll ? rows : rows.slice(0, 15);
+    const tbody = $("[data-breakdown]");
+    tbody.innerHTML = "";
+    for (const r of shown) {
+      const tr = document.createElement("tr");
+      tr.className = "border-t border-coal-800";
+      const cells = [
+        itemLabel(r.key),
+        r.count,
+        `${Math.round(r.accuracy * 100)}%`,
+        r.recent === null ? "–" : `${formatSeconds(r.recent)}s`,
+      ];
+      cells.forEach((text, i) => {
+        const td = document.createElement("td");
+        td.className = `py-1.5 px-3 ${i ? "text-right font-mono text-gray-300" : "text-gray-200"}`;
+        td.textContent = text;
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    }
+    const toggle = $("[data-show-all]");
+    toggle.classList.toggle("hidden", rows.length <= 15);
+    toggle.textContent = showAll ? "Show top 15" : `Show all ${rows.length}`;
+  }
+
+  $("[data-show-all]").onclick = () => {
+    showAll = !showAll;
+    renderBreakdown();
+  };
+
   stats.render = () => {
     const h = stats.history;
     const correct = h.filter((d) => d.correct);
     $('[data-stat="total"]').textContent = h.length;
     $('[data-stat="accuracy"]').textContent =
       `${h.length ? Math.round((correct.length / h.length) * 100) : 0}%`;
-    const avg = correct.length
-      ? correct.reduce((sum, d) => sum + d.time, 0) / correct.length
-      : 0;
-    $('[data-stat="avg"]').textContent = `${(avg / 1000).toFixed(2)}s`;
+
+    const avg = stats.averages();
+    $('[data-stat="pb"]').textContent = avg.pb === null ? "–" : `${formatSeconds(avg.pb)}s`;
+    for (const { n } of AVERAGES) {
+      $(`[data-avg="${n}-current"]`).textContent = formatSeconds(avg[n].current);
+      $(`[data-avg="${n}-best"]`).textContent = formatSeconds(avg[n].best);
+    }
+
+    const trend = dailyTrend(h);
+    $("[data-trend-box]").classList.toggle("hidden", trend.length < 2);
+    if (trend.length >= 2) drawTrend($("[data-trend]"), trend);
+
+    renderBreakdown();
 
     const svg = $("[data-chart]");
     $("[data-empty]").classList.toggle("hidden", correct.length > 0);
@@ -844,6 +1079,7 @@ function createStatsPanel(parent, storageKey, { exportName, bucketSeconds = 3 } 
       stats.history = valid;
       save();
       stats.render();
+      if (stats.onChange) stats.onChange();
       alert(`Imported ${valid.length} answers.`);
     };
     reader.onerror = () => alert("Import failed: the file couldn't be read.");
@@ -855,10 +1091,60 @@ function createStatsPanel(parent, storageKey, { exportName, bucketSeconds = 3 } 
       stats.history = [];
       localStorage.removeItem(storageKey);
       stats.render();
+      if (stats.onChange) stats.onChange();
     }
   };
 
   return stats;
+}
+
+// Line chart, one point per day: mean time (left scale, emerald) and
+// accuracy (right scale 0-100%, gray, dashed).
+function drawTrend(svg, days) {
+  const NS = "http://www.w3.org/2000/svg";
+  svg.innerHTML = "";
+  const width = svg.clientWidth || 500;
+  const height = 140;
+  const left = 34;
+  const right = 34;
+  const top = 8;
+  const bottom = 18;
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  const plotH = height - top - bottom;
+  const x = (i) => left + (i * (width - left - right)) / (days.length - 1);
+  const maxMean = Math.max(...days.map((d) => d.mean || 0)) || 1;
+  const yTime = (ms) => top + plotH - (ms / maxMean) * plotH;
+  const yAcc = (a) => top + plotH - a * plotH;
+
+  const add = (tag, attrs, text) => {
+    const el = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    if (text !== undefined) el.textContent = text;
+    svg.appendChild(el);
+    return el;
+  };
+  const label = (px, py, anchor, text) =>
+    add("text", { x: px, y: py, fill: "#6b7280", "font-size": "10", "text-anchor": anchor }, text);
+
+  add("line", { x1: left, x2: width - right, y1: top + plotH, y2: top + plotH, stroke: "#1c1c1c" });
+  label(left - 4, top + 8, "end", `${(maxMean / 1000).toFixed(1)}s`);
+  label(left - 4, top + plotH, "end", "0s");
+  label(width - right + 4, top + 8, "start", "100%");
+  label(width - right + 4, top + plotH, "start", "0%");
+  label(left, height - 4, "start", days[0].day);
+  label(width - right, height - 4, "end", days[days.length - 1].day);
+
+  const accPoints = days.map((d, i) => `${x(i)},${yAcc(d.accuracy)}`).join(" ");
+  add("polyline", { points: accPoints, fill: "none", stroke: "#9ca3af", "stroke-width": "1.5", "stroke-dasharray": "4 3" });
+
+  const timed = days.map((d, i) => ({ ...d, i })).filter((d) => d.mean !== null);
+  add("polyline", {
+    points: timed.map((d) => `${x(d.i)},${yTime(d.mean)}`).join(" "),
+    fill: "none", stroke: "#10b981", "stroke-width": "2",
+  });
+  for (const d of timed) {
+    add("circle", { cx: x(d.i), cy: yTime(d.mean), r: "3", fill: "#10b981" });
+  }
 }
 
 function drawHistogram(svg, solves, bucketSeconds) {

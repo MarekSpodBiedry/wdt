@@ -17,6 +17,29 @@ const drill = runDrill({
   historyEntry: (date) => ({ date: date.toISOString() }),
   methods: true,
   explain: (date, method) => explainDate(date, method),
+  // Breakdown from the saved ISO date, so it works on old answers too.
+  statsGroups: [
+    {
+      label: "Year (YY)",
+      keyOf: (e) => e.date && `yy:${pad2(mod(new Date(e.date).getUTCFullYear(), 100))}`,
+    },
+    {
+      label: "Month",
+      keyOf(e) {
+        if (!e.date) return null;
+        const d = new Date(e.date);
+        return monthItemKey(d.getUTCMonth() + 1, isLeapYear(d.getUTCFullYear()));
+      },
+    },
+    {
+      label: "Century",
+      keyOf(e) {
+        if (!e.date) return null;
+        const y = new Date(e.date).getUTCFullYear();
+        return `c:${y - mod(y, 100)}`;
+      },
+    },
+  ],
   toolbar: [
     {
       key: "t",

@@ -12,6 +12,7 @@ runDrill({
   generate: () => randomInt(CENTURY_MIN / 100, CENTURY_MAX / 100) * 100,
   render: (century) => `${century}s`,
   answer: (century) => centuryAnchor(century),
+  itemKey: (century) => `c:${century}`,
   explain(century) {
     const s = doomsdaySteps(makeDate(century, 0, 1));
     return (
