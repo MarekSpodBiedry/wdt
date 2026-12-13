@@ -10,7 +10,8 @@ runDrill({
   generate: () => randomInt(0, 99),
   render: (yy) => pad2(yy),
   answer: (yy) => yearOffset(yy),
-  itemKey: (yy) => `yy:${pad2(yy)}`,
-  items: () => Array.from({ length: 100 }, (_, yy) => yy),
+  keys: (yy) => [`yy:${pad2(yy)}`],
+  weakGenerate: (range, weightOf) =>
+    weightedPick(Array.from({ length: 100 }, (_, yy) => yy), (yy) => weightOf(`yy:${pad2(yy)}`)),
   explain: (yy, method) => explainYearOffset(yy, method),
 });

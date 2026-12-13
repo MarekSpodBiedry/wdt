@@ -9,8 +9,9 @@ runDrill({
   generate: () => MONTH_ITEMS[randomInt(0, MONTH_ITEMS.length - 1)],
   render: (q) => monthItemLabel(q.month, q.leap),
   answer: (q) => monthCode(q.month, q.leap),
-  itemKey: (q) => monthItemKey(q.month, q.leap),
-  items: () => MONTH_ITEMS,
+  keys: (q) => [monthItemKey(q.month, q.leap)],
+  weakGenerate: (range, weightOf) =>
+    weightedPick(MONTH_ITEMS, (q) => weightOf(monthItemKey(q.month, q.leap))),
   explain(q) {
     // Any year with the right leap status gives the same Doomsday day.
     const anchor = monthAnchorDay(q.leap ? 2000 : 2001, q.month);

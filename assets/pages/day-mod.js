@@ -9,8 +9,9 @@ runDrill({
   generate: () => randomInt(1, 31),
   render: (d) => String(d),
   answer: (d) => d % 7,
-  itemKey: (d) => `d:${d}`,
-  items: () => Array.from({ length: 31 }, (_, i) => i + 1),
+  keys: (d) => [`d:${d}`],
+  weakGenerate: (range, weightOf) =>
+    weightedPick(Array.from({ length: 31 }, (_, i) => i + 1), (d) => weightOf(`d:${d}`)),
   explain(d) {
     const weeks = Math.floor(d / 7) * 7;
     return `<p>&bull; The nearest multiple of 7 at or below ${d} is ${weeks}.<br>

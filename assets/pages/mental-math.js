@@ -93,25 +93,28 @@ const GENERATORS = {
   },
 };
 
+function makeQuestion(op) {
+  const { expr, value, steps } = GENERATORS[op]();
+  return {
+    op,
+    text: op === "mod" ? `${expr} mod 7` : `(${expr}) mod 7`,
+    answer: value % 7,
+    steps: [...steps, modStep(value)],
+  };
+}
+
 runDrill({
   storageKey: "doomsday_drill_mentalmath",
   exportName: "doomsday_mental_math",
   instructions: "Work it out, then mod 7",
   answerType: "residue",
   bucketSeconds: 2,
-  generate() {
-    const op = enabledOps[randomInt(0, enabledOps.length - 1)];
-    const { expr, value, steps } = GENERATORS[op]();
-    return {
-      op,
-      text: op === "mod" ? `${expr} mod 7` : `(${expr}) mod 7`,
-      answer: value % 7,
-      steps: [...steps, modStep(value)],
-    };
-  },
+  generate: () => makeQuestion(enabledOps[randomInt(0, enabledOps.length - 1)]),
+  weakGenerate: (range, weightOf) =>
+    makeQuestion(weightedPick(enabledOps, (op) => weightOf(`op:${op}`))),
   render: (q) => q.text,
   answer: (q) => q.answer,
-  itemKey: (q) => `op:${q.op}`,
+  keys: (q) => [`op:${q.op}`],
   explain: (q) =>
     `<p>${q.steps.map((s) => `&bull; ${s}.`).join("<br>")}</p>
      <p class="pt-2 border-t border-coal-800 text-base text-gray-300">

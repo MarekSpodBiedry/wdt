@@ -15,13 +15,11 @@
 //   explain(q, method),// HTML for the explanation panel (key C)
 //   methods,           // true: the panel gets tabs to pick a method (METHODS)
 //   historyEntry(q),   // optional extra fields saved with each answer
-//   itemKey(q),        // optional stable id of the item, e.g. "yy:37"; saved as `item`
+//   keys(q),           // the question's parts, e.g. ["c:2000", "yy:26"]; saved as `keys`
+//   weakGenerate(range, weightOf), // picks a question by the parts' weak-spot bias
 //   usesRange,         // show the Year Range panel (key R)
 //   toolbar,           // extra toolbar items, see createToolbar()
 //   bucketSeconds,     // width of the stats chart's time buckets
-//   statsGroups,       // optional breakdown tabs, see createStatsPanel()
-//   items(),           // optional list of every question; enables weak-spot mode
-//   weakGenerate(range, history), // or: a custom weak-spot question picker
 // })
 //
 // Returns { newRound, rerender }.
@@ -74,7 +72,6 @@ function runDrill(cfg) {
   const stats = createStatsPanel(panelsEl, cfg.storageKey, {
     exportName: cfg.exportName,
     bucketSeconds: cfg.bucketSeconds,
-    ...(cfg.statsGroups ? { groups: cfg.statsGroups } : {}),
   });
 
   // Current ao5 / ao12, shown small under the timer like a cubing timer.
@@ -104,22 +101,29 @@ function runDrill(cfg) {
     qMode: "random", // mode the current question was picked in
   };
 
-  // Weak-spot mode, saved per page.
-  const canWeak = Boolean((cfg.items && cfg.itemKey) || cfg.weakGenerate);
+  // Weak-spot mode, saved per page. The shared bias setting is global.
   const weakKey = `${cfg.storageKey}_weak`;
   const weakBadge = $("[data-weak-badge]");
+  let shared = loadSharedWeak();
+  function showWeakBadge() {
+    weakBadge.textContent = shared ? "Weak spots · shared" : "Weak spots";
+    weakBadge.classList.toggle("hidden", state.mode !== "weak");
+  }
   function setMode(mode) {
     state.mode = mode;
     localStorage.setItem(weakKey, mode === "weak" ? "1" : "0");
-    weakBadge.classList.toggle("hidden", mode !== "weak");
+    showWeakBadge();
   }
-  if (canWeak && localStorage.getItem(weakKey) === "1") setMode("weak");
+  function setShared(on) {
+    shared = on;
+    saveSharedWeak(on);
+    showWeakBadge();
+  }
+  if (localStorage.getItem(weakKey) === "1") setMode("weak");
 
   function nextQuestion() {
     if (state.mode === "weak") {
-      if (cfg.weakGenerate) return cfg.weakGenerate(range, stats.history);
-      const weightOf = makeWeightFn(stats.history, (e) => e.item);
-      return weightedPick(cfg.items(), (q) => weightOf(cfg.itemKey(q)));
+      return cfg.weakGenerate(range, weakWeightFn(cfg.storageKey, stats.history, shared));
     }
     return cfg.generate(range);
   }
@@ -220,7 +224,7 @@ function runDrill(cfg) {
     stats.add({
       question: cfg.render(state.q),
       ...(cfg.historyEntry ? cfg.historyEntry(state.q) : {}),
-      ...(cfg.itemKey ? { item: cfg.itemKey(state.q) } : {}),
+      keys: cfg.keys(state.q),
       time: elapsed,
       correct: isCorrect,
       at: Date.now(),
@@ -290,16 +294,18 @@ function runDrill(cfg) {
       isActive: () => state.showExplanation,
     },
     ...(cfg.toolbar || []),
-    ...(canWeak
-      ? [
-          {
-            key: "w",
-            label: "Weak spots",
-            run: () => setMode(state.mode === "weak" ? "random" : "weak"),
-            isActive: () => state.mode === "weak",
-          },
-        ]
-      : []),
+    {
+      key: "w",
+      label: "Weak spots",
+      run: () => setMode(state.mode === "weak" ? "random" : "weak"),
+      isActive: () => state.mode === "weak",
+    },
+    {
+      key: "b",
+      label: "Shared bias",
+      run: () => setShared(!shared),
+      isActive: () => shared,
+    },
     panelItem("s", "Stats & Data", "stats-panel"),
     ...(cfg.usesRange ? [panelItem("r", "Year Range", "range-panel")] : []),
   ]);

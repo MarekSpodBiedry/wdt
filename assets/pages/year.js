@@ -7,6 +7,8 @@ runDrill({
   answerType: "weekday",
   usesRange: true,
   generate: (range) => randomInt(range.start, range.end),
+  keys: (year) => yearKeys(year),
+  weakGenerate: (range, weightOf) => weakYear(range, weightOf),
   render: (year) => String(year),
   answer: (year) => doomsdaySteps(makeDate(year, 0, 1)).yearDoomsday,
   methods: true,

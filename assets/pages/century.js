@@ -12,9 +12,12 @@ runDrill({
   generate: () => randomInt(CENTURY_MIN / 100, CENTURY_MAX / 100) * 100,
   render: (century) => `${century}s`,
   answer: (century) => centuryAnchor(century),
-  itemKey: (century) => `c:${century}`,
-  items: () =>
-    Array.from({ length: (CENTURY_MAX - CENTURY_MIN) / 100 + 1 }, (_, i) => CENTURY_MIN + i * 100),
+  keys: (century) => [`c:${century}`],
+  weakGenerate: (range, weightOf) =>
+    weightedPick(
+      Array.from({ length: (CENTURY_MAX - CENTURY_MIN) / 100 + 1 }, (_, i) => CENTURY_MIN + i * 100),
+      (c) => weightOf(`c:${c}`),
+    ),
   explain(century) {
     const s = doomsdaySteps(makeDate(century, 0, 1));
     return (

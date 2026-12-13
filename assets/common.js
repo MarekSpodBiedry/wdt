@@ -500,7 +500,9 @@ function isValidHistoryEntry(e) {
     // Added later; older entries don't have them.
     (e.at === undefined || (typeof e.at === "number" && Number.isFinite(e.at))) &&
     (e.mode === undefined || e.mode === "random" || e.mode === "weak") &&
-    (e.item === undefined || typeof e.item === "string")
+    (e.item === undefined || typeof e.item === "string") &&
+    (e.keys === undefined ||
+      (Array.isArray(e.keys) && e.keys.every((k) => typeof k === "string" && k.includes(":"))))
   );
 }
 
@@ -887,7 +889,7 @@ function makeWeightFn(history, keyOf) {
     ? sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
     : 0;
 
-  return (key) => {
+  const weightOf = (key) => {
     const list = groups.get(key);
     if (!list) return 1 + 3;
     const wrong = list.slice(-5).filter((e) => !e.correct).length;
@@ -895,6 +897,8 @@ function makeWeightFn(history, keyOf) {
     const slow = mean !== undefined && median > 0 ? Math.max(0, mean / median - 1) : 0;
     return 1 + 3 * wrong + 2 * slow;
   };
+  weightOf.seen = (key) => groups.has(key);
+  return weightOf;
 }
 
 function weightedPick(list, weightOf) {
@@ -907,14 +911,135 @@ function weightedPick(list, weightOf) {
   return list[list.length - 1];
 }
 
+// ---------------------------------------------------------------------------
+// Question parts. Every answer is tagged with keys for the parts of its
+// question, one per dimension: century "c:1900", year digits "yy:37",
+// month "m:3" / "m:1L" / "m:1C", day "d:24", Mental Math type "op:add".
+// Each dimension gets its own weak-spot bias, so pages with many possible
+// questions pick part by part.
+// ---------------------------------------------------------------------------
+
+const DIMENSIONS = [
+  { id: "c", label: "Century" },
+  { id: "yy", label: "Year (YY)" },
+  { id: "m", label: "Month" },
+  { id: "d", label: "Day" },
+  { id: "op", label: "Type" },
+];
+
+const keyDim = (key) => key.split(":")[0];
+
+function yearKeys(year) {
+  const yy = mod(year, 100);
+  return [`c:${year - yy}`, `yy:${pad2(yy)}`];
+}
+
+function dateKeys(date) {
+  const year = date.getUTCFullYear();
+  return [
+    ...yearKeys(year),
+    monthItemKey(date.getUTCMonth() + 1, isLeapYear(year)),
+    `d:${date.getUTCDate()}`,
+  ];
+}
+
+// Keys of a saved answer. Older answers have only `item`, a `date` (Full
+// Date) or the question text ("2026" on Year Doomsday, "1900s" on Century).
+function entryKeys(e) {
+  if (e.keys) return e.keys;
+  if (e.item) return [e.item];
+  if (e.date) return dateKeys(new Date(e.date));
+  if (typeof e.question === "string") {
+    let m = e.question.match(/^(\d+)00s$/);
+    if (m) return [`c:${m[1]}00`];
+    m = e.question.match(/^\d{1,4}$/);
+    if (m) return yearKeys(parseInt(e.question, 10));
+  }
+  return [];
+}
+
+function entryKey(e, dim) {
+  return entryKeys(e).find((k) => keyDim(k) === dim) || null;
+}
+
+// Answer histories of every drill, for the shared weak-spot bias.
+const DRILL_HISTORY_KEYS = [
+  STORAGE_KEYS.history,
+  "doomsday_drill_century",
+  "doomsday_drill_yearoffset",
+  "doomsday_drill_year",
+  "doomsday_drill_monthcode",
+  "doomsday_drill_daymod",
+  "doomsday_drill_monthzero",
+  "doomsday_drill_mentalmath",
+];
+const SHARED_WEAK_KEY = "doomsday_weak_shared";
+
+function loadSharedWeak() {
+  return localStorage.getItem(SHARED_WEAK_KEY) !== "0"; // on by default
+}
+
+function saveSharedWeak(on) {
+  localStorage.setItem(SHARED_WEAK_KEY, on ? "1" : "0");
+}
+
+// One history's bias: weightOf(key), with weightOf.seen(key).
+function historyWeightFn(history) {
+  const byDim = new Map();
+  for (const { id } of DIMENSIONS) byDim.set(id, makeWeightFn(history, (e) => entryKey(e, id)));
+  const weightOf = (key) => byDim.get(keyDim(key))(key);
+  weightOf.seen = (key) => byDim.get(keyDim(key)).seen(key);
+  return weightOf;
+}
+
+// The bias a page picks with. Without sharing: from this page's answers.
+// Shared: for each key, the average of the biases of every page that has
+// answered it (a key no page has seen counts as never seen).
+function weakWeightFn(ownKey, ownHistory, shared) {
+  const own = historyWeightFn(ownHistory);
+  if (!shared) return own;
+  const all = DRILL_HISTORY_KEYS.map((key) =>
+    key === ownKey ? own : historyWeightFn(loadHistory(key)),
+  );
+  return (key) => {
+    const seen = all.filter((w) => w.seen(key));
+    if (!seen.length) return 1 + 3;
+    return seen.reduce((sum, w) => sum + w(key), 0) / seen.length;
+  };
+}
+
+// Weak-spot pickers, part by part.
+
+// A year in range: YY by its bias, then the century by its bias.
+function weakYear(range, weightOf) {
+  const firstYear = (yy) => range.start + mod(yy - range.start, 100);
+  const yys = [];
+  for (let yy = 0; yy < 100; yy++) if (firstYear(yy) <= range.end) yys.push(yy);
+  const yy = weightedPick(yys, (v) => weightOf(`yy:${pad2(v)}`));
+  const years = [];
+  for (let y = firstYear(yy); y <= range.end; y += 100) years.push(y);
+  return weightedPick(years, (y) => weightOf(yearKeys(y)[0]));
+}
+
+// A month item that fits `year` (leap or common January and February).
+function weakMonth(year, weightOf) {
+  const leap = isLeapYear(year);
+  const items = MONTH_ITEMS.filter((m) => m.month > 2 || m.leap === leap);
+  return weightedPick(items, (m) => weightOf(monthItemKey(m.month, m.leap))).month;
+}
+
+function weakDate(range, weightOf) {
+  const year = weakYear(range, weightOf);
+  const month = weakMonth(year, weightOf);
+  const days = Array.from({ length: makeDate(year, month, 0).getUTCDate() }, (_, i) => i + 1);
+  const day = weightedPick(days, (d) => weightOf(`d:${d}`));
+  return makeDate(year, month - 1, day);
+}
+
 // Stats panel for one history list. Returns { history, add(entry), render, averages }.
-// `groups`: breakdown tabs, [{ label, keyOf(entry) }]; by default entries
-// are grouped by their saved `item`.
-function createStatsPanel(
-  parent,
-  storageKey,
-  { exportName, bucketSeconds = 3, groups = [{ label: "Item", keyOf: (e) => e.item }] } = {},
-) {
+// The breakdown has a tab for each question part found in the answers.
+function createStatsPanel(parent, storageKey, { exportName, bucketSeconds = 3 } = {}) {
+  const groups = DIMENSIONS.map((d) => ({ label: d.label, keyOf: (e) => entryKey(e, d.id) }));
   const id = "stats-panel";
   const stats = { history: loadHistory(storageKey) };
   const body = createPanel(parent, id, "Statistics", {
